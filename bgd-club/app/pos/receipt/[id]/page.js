@@ -2,7 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getUser } from '@/lib/auth';
 import { getSettings } from '@/lib/settings';
 import { rs, pts, dateTime, memberNo } from '@/lib/format';
-import { PAY_METHODS, receiptNo } from '@/lib/pos-calc';
+import { PAY_METHODS, cardLabel, receiptNo } from '@/lib/pos-calc';
 import { posSettings, loadSale } from '@/lib/pos';
 import { codeQrSvg } from '@/lib/qr';
 import AutoPrint from '../../../register/ticket/[id]/AutoPrint';
@@ -69,7 +69,7 @@ export default async function Receipt({ params }) {
         <div className="rc-sum rc-pay">
           {payments.map((p) => (
             <p key={p.id}>
-              <span>{ret ? `Back as ${PAY_METHODS[p.method].toLowerCase()}` : PAY_METHODS[p.method]}{p.reference ? ` (${p.reference})` : ''}</span>
+              <span>{ret ? `Back as ${PAY_METHODS[p.method].toLowerCase()}` : PAY_METHODS[p.method]}{p.method === 'CARD' && (p.terminal_id || p.card_type || p.approval_code) ? ` (${cardLabel(p)})` : p.reference ? ` (${p.reference})` : ''}</span>
               <span>{p.method === 'POINTS' ? `${pts(p.amount)} pts` : rs(p.method === 'CASH' && !ret && sale.cash_tendered ? sale.cash_tendered : p.amount)}</span>
             </p>
           ))}

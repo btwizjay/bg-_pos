@@ -3,6 +3,16 @@
 // prices before saving it) work a bill out exactly the same way. Whole rupees throughout.
 
 export const PAY_METHODS = { CASH: 'Cash', CARD: 'Card', BANK: 'Bank transfer', POINTS: 'Points' };
+export const CARD_TYPES = { VISA: 'Visa', MASTERCARD: 'Mastercard', AMEX: 'Amex', UNIONPAY: 'UnionPay', JCB: 'JCB', OTHER: 'Other card' };
+
+// What a card or provider payment shows on receipts and reports: "Sampath · Visa ••1234 · Appr 0451".
+export function cardLabel(p, terminalName = p?.terminal_name) {
+  const bits = [terminalName || 'Card'];
+  if (p?.card_type) bits.push(`${CARD_TYPES[p.card_type] || p.card_type}${p.card_last4 ? ` ••${p.card_last4}` : ''}`);
+  else if (p?.card_last4) bits.push(`••${p.card_last4}`);
+  if (p?.approval_code) bits.push(`Appr ${p.approval_code}`);
+  return bits.join(' · ');
+}
 
 // A discount as the cashier entered it: { type: 'pct' | 'rs', value }. Returns rupees off `base`.
 export function discountAmount(d, base) {

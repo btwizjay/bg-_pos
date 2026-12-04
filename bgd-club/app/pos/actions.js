@@ -11,7 +11,7 @@ import { memberFilters } from '@/lib/members';
 import { requestPointsCode, verifyPointsCode, sendPointsSms } from '@/lib/points';
 import { PAY_METHODS } from '@/lib/pos-calc';
 import {
-  PosRefused, findForTill, cleanSku, completeSale, returnSale, openShift, openShiftFor, addCashMove, closeShift,
+  PosRefused, findForTill, cleanSku, completeSale, returnSale, openShift, openShiftFor, addCashMove, closeShift, logDrawerOpen,
 } from '@/lib/pos';
 
 const money = (v) => Math.round(Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0);
@@ -112,6 +112,7 @@ export async function tillReturn(payload) {
       items: payload?.items,
       method: payload?.method,
       reference: clean(payload?.reference, 60),
+      terminalId: payload?.terminalId,
       note: clean(payload?.note),
       foundingTierId: s.founding_tier_id,
     });
@@ -122,6 +123,22 @@ export async function tillReturn(payload) {
     if (e instanceof PosRefused) return { error: e.message };
     console.error('Return failed', e);
     return { error: 'The return could not be saved. Try again.' };
+  }
+}
+
+/* ---------- Cash drawer ---------- */
+// "Open drawer" without a sale: logged with who and why, then the till prints the drawer-kick page.
+export async function tillOpenDrawer(reason) {
+  const user = await requireUser();
+  const why = clean(reason, 120);
+  if (!why) return { error: 'Say why the drawer is being opened, for example change for a customer.' };
+  try {
+    const shiftId = await logDrawerOpen({ userId: user.id, reason: why });
+    await logActivity(user.id, 'shift.drawer_opened', `Shift ${shiftId}: ${why}`);
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof PosRefused) return { error: e.message };
+    throw e;
   }
 }
 

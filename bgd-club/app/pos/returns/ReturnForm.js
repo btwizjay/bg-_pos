@@ -7,11 +7,12 @@ import { tillReturn } from '../actions';
 
 // What is coming back from the bill, whether each item goes back on the shelf, and how the money goes back.
 // The amounts shown are an estimate; the console works out the exact refund when it is saved.
-export default function ReturnForm({ saleId, canReturn, items, pointsPaid, saleTotal, hasMember }) {
+export default function ReturnForm({ saleId, canReturn, items, pointsPaid, saleTotal, hasMember, terminals = [] }) {
   const [qty, setQty] = useState(() => Object.fromEntries(items.map((i) => [i.id, 0])));
   const [restock, setRestock] = useState(() => Object.fromEntries(items.map((i) => [i.id, i.restockable])));
   const [method, setMethod] = useState('CASH');
   const [reference, setReference] = useState('');
+  const [terminalId, setTerminalId] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -36,6 +37,7 @@ export default function ReturnForm({ saleId, canReturn, items, pointsPaid, saleT
       saleId,
       method,
       reference,
+      terminalId: method === 'CARD' && terminalId ? Number(terminalId) : null,
       note,
       items: items.filter((i) => qty[i.id] > 0).map((i) => ({ itemId: i.id, qty: qty[i.id], restock: restock[i.id] })),
     });
@@ -103,6 +105,14 @@ export default function ReturnForm({ saleId, canReturn, items, pointsPaid, saleT
             ))}
           </div>
         </div>
+        {method === 'CARD' && terminals.length > 0 && (
+          <div className="field"><label htmlFor="terminal">Refunded on</label>
+            <select id="terminal" value={terminalId} onChange={(e) => setTerminalId(e.target.value)}>
+              <option value="">Choose the card machine</option>
+              {terminals.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </div>
+        )}
         {method !== 'CASH' && <div className="field"><label htmlFor="ref">Reference</label><input id="ref" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Optional" /></div>}
         <div className="field"><label htmlFor="rnote">Reason</label><input id="rnote" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional, for example wrong size" /></div>
       </div>

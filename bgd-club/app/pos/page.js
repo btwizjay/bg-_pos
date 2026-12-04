@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { getUser } from '@/lib/auth';
 import { getSettings } from '@/lib/settings';
 import { rs } from '@/lib/format';
-import { posSettings, openShiftFor } from '@/lib/pos';
+import { posSettings, openShiftFor, activeTerminals } from '@/lib/pos';
 import { startShift } from './actions';
 import PosTerminal from './PosTerminal';
 
@@ -40,6 +40,7 @@ export default async function PosPage({ searchParams }) {
   }
 
   const ps = posSettings(s);
+  const terminals = await activeTerminals();
   return (
     <PosTerminal
       user={{ id: user.id, name: user.name, owner: user.role === 'OWNER' }}
@@ -49,6 +50,7 @@ export default async function PosPage({ searchParams }) {
       stockLimits={!ps.allowNegativeStock}
       minRedeem={Number(s.points_min_redeem) || 0}
       floatLabel={rs(shift.opening_float)}
+      terminals={terminals}
     />
   );
 }

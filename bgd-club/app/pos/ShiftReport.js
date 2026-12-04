@@ -1,6 +1,8 @@
 import { rs, pts, dateTime } from '@/lib/format';
 import { PAY_METHODS } from '@/lib/pos-calc';
 
+const timeOnly = (d) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Colombo' });
+
 // The drawer count for a shift: takings by payment method and the cash that should be in the drawer.
 // Used on the Shift screen, the printed Z report and the owner's shift history.
 export default function ShiftReport({ sum }) {
@@ -34,6 +36,16 @@ export default function ShiftReport({ sum }) {
           </p>
         ))}
       </div>
+      {sum.machines?.length > 0 && (
+        <>
+          <p className="tk-head">Card machines, for settlement</p>
+          <div className="tk-rows">
+            {sum.machines.map((m) => (
+              <p key={m.name}><b>{m.name} ({m.slips})</b><i /><span>{rs(m.net)}{m.refunds > 0 ? ` (${rs(m.refunds)} back)` : ''}</span></p>
+            ))}
+          </div>
+        </>
+      )}
       <p className="tk-head">Cash drawer</p>
       <div className="tk-rows">
         <p><b>Opening float</b><i /><span>{rs(shift.opening_float)}</span></p>
@@ -44,6 +56,14 @@ export default function ShiftReport({ sum }) {
         {closed && <p><b>Counted</b><i /><span>{rs(shift.counted_cash)}</span></p>}
         {closed && <p><b>{diff === 0 ? 'Balanced' : diff > 0 ? 'Over' : 'Short'}</b><i /><span><strong>{diff === 0 ? '—' : rs(Math.abs(diff))}</strong></span></p>}
       </div>
+      {sum.drawerOpens?.length > 0 && (
+        <>
+          <p className="tk-head">Drawer opened without a sale ({sum.drawerOpens.length})</p>
+          <div className="tk-rows">
+            {sum.drawerOpens.map((d, i) => <p key={i}><b>{timeOnly(d.created_at)} {d.by_name || ''}</b><i /><span>{d.reason}</span></p>)}
+          </div>
+        </>
+      )}
       {closed && shift.note && <p className="tk-small" style={{ textAlign: 'left', marginTop: '3mm' }}>Note: {shift.note}</p>}
     </div>
   );

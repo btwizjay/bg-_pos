@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { priceBill, settle } from '@/lib/pos-calc';
+import { priceBill, settle, CARD_TYPES } from '@/lib/pos-calc';
 import { rs, pts } from '@/lib/format';
 import { useCustomerScreen, customerScreenEnabled, openCustomerScreen } from '../register/displayChannel';
 import CustomerScreenControls from '../register/CustomerScreenControls';
-import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete } from './actions';
+import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete, tillOpenDrawer } from './actions';
 
 // The till. One box takes everything the cashier scans or types: an item's barcode or SKU adds it, a member
 // ticket or mobile number puts the member on the bill. "3*" before a code adds three. The bill is kept in this
@@ -16,7 +16,9 @@ import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete 
 // Keys: F2 the scan box, F4 bill discount, F8 pay, Esc back, Enter on "Paid" starts the next bill.
 
 const EMPTY = { lines: [], member: null, billDiscount: null, points: null, note: '' };
-const EMPTY_PAY = { card: '', cardRef: '', bank: '', bankRef: '', cash: '' };
+const EMPTY_PAY = { cards: [], bank: '', bankRef: '', cash: '' };
+// The drawer opens through the receipt printer: printing this little page makes the printer kick it open.
+const openDrawerWindow = () => window.open('/pos/drawer', 'bgd-drawer', 'popup,width=320,height=240');
 const num = (v) => Math.round(Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0);
 const newKey = () => Math.random().toString(36).slice(2, 10);
 
@@ -50,7 +52,7 @@ function DiscountEditor({ value, onSave, onCancel, title }) {
   );
 }
 
-export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, stockLimits, minRedeem, floatLabel }) {
+export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, stockLimits, minRedeem, floatLabel, terminals = [] }) {
   const CART_KEY = `bgd-pos-cart-${user.id}`;
   const HOLDS_KEY = `bgd-pos-holds-${user.id}`;
   const PRINT_KEY = 'bgd-pos-autoprint';
@@ -68,6 +70,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
   const [editing, setEditing] = useState(null); // a line key, or 'bill'
   const [showHolds, setShowHolds] = useState(false);
   const [autoPrint, setAutoPrint] = useState(true);
+  const [drawerAsk, setDrawerAsk] = useState(false);
   const scanRef = useRef(null);
 
   // The bill survives a reload: it lives in this browser until it is paid or cleared.
@@ -82,7 +85,8 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
 
   const bill = useMemo(() => priceBill(cart.lines.map((l) => ({ ...l, unitPrice: l.price })), cart.billDiscount, vatPct), [cart.lines, cart.billDiscount, vatPct]);
   const pointsOn = cart.points?.verified ? cart.points.points : 0;
-  const st = settle(bill.total, { points: pointsOn, card: num(pay.card), bank: num(pay.bank), cashTendered: num(pay.cash) });
+  const cardTotal = pay.cards.reduce((a, c) => a + num(c.amount), 0);
+  const st = settle(bill.total, { points: pointsOn, card: cardTotal, bank: num(pay.bank), cashTendered: num(pay.cash) });
   const overLimit = !user.owner && bill.discountPct > staffMaxDiscountPct + 1e-9;
   const pointsTooMany = pointsOn > bill.total;
 
@@ -239,17 +243,23 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
     flash(null);
     // The receipt window opens straight away, while the click still counts, and loads the receipt once it exists.
     const receipt = autoPrint ? window.open('about:blank', 'bgd-receipt', 'popup,width=420,height=760') : null;
+    // No receipt but cash to put away: open the drawer by itself.
+    const drawer = !autoPrint && st.cash > 0 ? openDrawerWindow() : null;
     try {
       const r = await tillComplete({
         lines: cart.lines.map((l) => (l.open ? { sku: l.sku, price: l.price, name: l.name, qty: l.qty, discount: l.discount } : { variantId: l.variantId, qty: l.qty, discount: l.discount, price: l.typedPrice ? l.price : undefined })),
         billDiscount: cart.billDiscount,
         memberId: cart.member?.id || null,
         pointsCodeId: cart.points?.verified ? cart.points.codeId : null,
-        pay: { card: num(pay.card), cardRef: pay.cardRef, bank: num(pay.bank), bankRef: pay.bankRef, cashTendered: num(pay.cash) },
+        pay: {
+          cards: pay.cards.map((c) => ({ terminalId: c.terminalId, amount: num(c.amount), cardType: c.cardType, last4: c.last4, approval: c.approval })),
+          bank: num(pay.bank), bankRef: pay.bankRef, cashTendered: num(pay.cash),
+        },
         note: cart.note,
       });
       if (r.error) {
         receipt?.close();
+        drawer?.close();
         flash(r.error);
         return;
       }
@@ -260,6 +270,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
       setPay(EMPTY_PAY);
     } catch {
       receipt?.close();
+      drawer?.close();
       flash('The console could not be reached, so the sale was not saved. Check the connection and press Complete again.');
     } finally {
       setBusy(false);
@@ -306,6 +317,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
           <Link href="/register">Register a member</Link>
           <Link href="/admin">Console</Link>
         </nav>
+        <button type="button" className="pos-drawer-btn" onClick={() => setDrawerAsk(true)} disabled={stage === 'pay'}>Open drawer</button>
         <CustomerScreenControls variant="reg" />
         <span className="pos-who">{user.name}<small>Float {floatLabel}</small></span>
       </header>
@@ -482,6 +494,8 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
           setCart={setCart}
           pay={pay}
           setPay={setPay}
+          terminals={terminals}
+          cardTotal={cardTotal}
           st={st}
           pointsOn={pointsOn}
           pointsTooMany={pointsTooMany}
@@ -494,6 +508,8 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
           onComplete={complete}
         />
       )}
+
+      {drawerAsk && <DrawerDialog onClose={() => { setDrawerAsk(false); focusScan(); }} />}
 
       {stage === 'done' && done && (
         <div className="pos-overlay">
@@ -545,7 +561,7 @@ function OpenSkuForm({ sku, qty, first, onAdd, title, hideName }) {
 }
 
 // Payment: points (with the member's SMS code), card, bank transfer and cash, in any mix.
-function PayPanel({ bill, cart, setCart, pay, setPay, st, pointsOn, pointsTooMany, minRedeem, busy, message, autoPrint, setAutoPrint, onBack, onComplete }) {
+function PayPanel({ bill, cart, setCart, pay, setPay, terminals, cardTotal, st, pointsOn, pointsTooMany, minRedeem, busy, message, autoPrint, setAutoPrint, onBack, onComplete }) {
   const member = cart.member;
   const canPoints = member && member.points >= minRedeem && member.points > 0;
   const [pointsAsk, setPointsAsk] = useState(() => String(Math.min(member?.points || 0, bill.total)));
@@ -557,7 +573,15 @@ function PayPanel({ bill, cart, setCart, pay, setPay, st, pointsOn, pointsTooMan
 
   const set = (k) => (e) => setPay((p) => ({ ...p, [k]: e.target.value }));
   const due = st.due;
-  const nonCash = num(pay.card) + num(pay.bank);
+  const nonCash = cardTotal + num(pay.bank);
+  // Card machines: with none set up, one plain Card button.
+  const machines = terminals.length ? terminals : [{ id: null, name: 'Card', kind: 'CARD' }];
+  const addCard = (t) => setPay((p) => {
+    const left = Math.max(due - p.cards.reduce((a, c) => a + num(c.amount), 0) - num(p.bank), 0);
+    return { ...p, cash: '', cards: [...p.cards, { key: newKey(), terminalId: t.id, name: t.name, kind: t.kind, amount: left ? String(left) : '', cardType: '', last4: '', approval: '' }] };
+  });
+  const setCard = (key, k) => (e) => setPay((p) => ({ ...p, cards: p.cards.map((c) => (c.key === key ? { ...c, [k]: e.target.value } : c)) }));
+  const dropCard = (key) => setPay((p) => ({ ...p, cards: p.cards.filter((c) => c.key !== key) }));
   const cashNeed = Math.max(due - nonCash, 0);
   // Quick cash: exact, then the next round notes above it.
   const quick = [...new Set([cashNeed, Math.ceil(cashNeed / 1000) * 1000, Math.ceil(cashNeed / 5000) * 5000, Math.ceil(cashNeed / 10000) * 10000])].filter((v) => v > 0).slice(0, 4);
@@ -627,15 +651,41 @@ function PayPanel({ bill, cart, setCart, pay, setPay, st, pointsOn, pointsTooMan
           </section>
         )}
 
+        <section className="pos-pay-cards">
+          <h3>Card and MintPay <small>Put the amount through the machine, then note it here</small></h3>
+          <div className="pos-pay-machines">
+            {machines.map((t) => (
+              <button key={t.id ?? 'card'} type="button" onClick={() => addCard(t)} disabled={pay.cards.length >= 4}>{t.name}</button>
+            ))}
+          </div>
+          {pay.cards.map((c) => (
+            <div key={c.key} className="pos-card-line">
+              <b className="pos-card-name">{c.name}</b>
+              <label className="reg-field"><span>Amount (Rs)</span><input value={c.amount} onChange={setCard(c.key, 'amount')} inputMode="numeric" placeholder="0" autoFocus /></label>
+              {c.kind === 'CARD' ? (
+                <>
+                  <label className="reg-field"><span>Card</span>
+                    <select value={c.cardType} onChange={setCard(c.key, 'cardType')}>
+                      <option value="">Type</option>
+                      {Object.entries(CARD_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    </select>
+                  </label>
+                  <label className="reg-field"><span>Last 4</span><input value={c.last4} onChange={setCard(c.key, 'last4')} inputMode="numeric" maxLength={4} placeholder="1234" autoComplete="off" /></label>
+                  <label className="reg-field"><span>Approval code</span><input value={c.approval} onChange={setCard(c.key, 'approval')} maxLength={12} placeholder="From the slip" autoComplete="off" /></label>
+                </>
+              ) : (
+                <label className="reg-field pos-card-wide"><span>Reference</span><input value={c.approval} onChange={setCard(c.key, 'approval')} maxLength={12} placeholder="Order or reference no." autoComplete="off" /></label>
+              )}
+              <button type="button" className="pos-card-x" onClick={() => dropCard(c.key)} aria-label={`Remove ${c.name}`}>×</button>
+            </div>
+          ))}
+        </section>
         <section className="pos-pay-grid">
-          <label className="reg-field"><span>Card (Rs)</span><input value={pay.card} onChange={set('card')} inputMode="numeric" placeholder="0" /></label>
-          <label className="reg-field"><span>Card slip / last 4</span><input value={pay.cardRef} onChange={set('cardRef')} placeholder="Optional" autoComplete="off" /></label>
           <label className="reg-field"><span>Bank transfer (Rs)</span><input value={pay.bank} onChange={set('bank')} inputMode="numeric" placeholder="0" /></label>
           <label className="reg-field"><span>Transfer reference</span><input value={pay.bankRef} onChange={set('bankRef')} placeholder="Optional" autoComplete="off" /></label>
         </section>
         <div className="pos-pay-quick">
-          <button type="button" onClick={() => setPay((p) => ({ ...p, card: String(Math.max(due - num(p.bank), 0)), cash: '' }))}>All on card</button>
-          <button type="button" onClick={() => setPay((p) => ({ ...p, bank: String(Math.max(due - num(p.card), 0)), cash: '' }))}>All by transfer</button>
+          <button type="button" onClick={() => setPay((p) => ({ ...p, bank: String(Math.max(due - p.cards.reduce((a, c) => a + num(c.amount), 0), 0)), cash: '' }))}>All by transfer</button>
         </div>
 
         <section className="pos-pay-cash">
@@ -647,7 +697,7 @@ function PayPanel({ bill, cart, setCart, pay, setPay, st, pointsOn, pointsTooMan
 
         <div className="pos-pay-foot">
           <div className="pos-pay-state">
-            {st.over > 0 ? <span className="bad">Card and transfer are {rs(st.over)} more than is left to pay.</span>
+            {st.over > 0 ? <span className="bad">Card, MintPay and transfer are {rs(st.over)} more than is left to pay.</span>
               : st.short > 0 ? <span className="bad">{rs(st.short)} still to pay</span>
               : st.change > 0 ? <span>Change <b className="num">{rs(st.change)}</b></span>
               : <span>Paid in full</span>}
@@ -656,6 +706,41 @@ function PayPanel({ bill, cart, setCart, pay, setPay, st, pointsOn, pointsTooMan
           <button type="submit" className="reg-next" disabled={!ready}>{busy ? 'Saving' : 'Complete sale'}</button>
         </div>
         {message?.tone === 'err' && <p className="reg-error" role="alert">{message.text}</p>}
+      </form>
+    </div>
+  );
+}
+
+// "Open drawer" without a sale: the cashier says why, it is logged on the shift, and the drawer opens.
+function DrawerDialog({ onClose }) {
+  const [reason, setReason] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setErr('');
+    // Opened now, while the click still counts; closed again if the console says no.
+    const w = openDrawerWindow();
+    const r = await tillOpenDrawer(reason).catch(() => ({ error: 'The console could not be reached. Try again.' }));
+    setBusy(false);
+    if (r.error) { w?.close(); setErr(r.error); return; }
+    onClose();
+  }
+  return (
+    <div className="pos-overlay" role="dialog" aria-label="Open the cash drawer">
+      <form className="pos-paybox pos-drawer-box" onSubmit={submit}>
+        <div className="pos-pay-head">
+          <div><p className="eyebrow">Cash drawer</p><p className="pos-pay-total">Open without a sale</p><small>Recorded on your shift with the reason.</small></div>
+          <button type="button" className="reg-back" onClick={onClose}>Cancel</button>
+        </div>
+        <label className="reg-field"><span>Why</span><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Change for a customer" autoFocus maxLength={120} /></label>
+        <div className="pos-pay-quick">
+          {['Change for a customer', 'Cash paid in or out', 'Checking the float'].map((v) => <button key={v} type="button" onClick={() => setReason(v)}>{v}</button>)}
+        </div>
+        {err && <p className="reg-error" role="alert">{err}</p>}
+        <div className="pos-pay-foot"><span /><span /><button type="submit" className="reg-next" disabled={busy || !reason.trim()}>{busy ? 'Opening' : 'Open drawer'}</button></div>
       </form>
     </div>
   );

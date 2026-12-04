@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { getUser } from '@/lib/auth';
 import { rs, pts, dateTime, memberNo, displayPhone } from '@/lib/format';
 import { parseReceiptNo, receiptNo, PAY_METHODS } from '@/lib/pos-calc';
-import { openShiftFor, saleForReturn } from '@/lib/pos';
+import { openShiftFor, saleForReturn, activeTerminals } from '@/lib/pos';
 import { q } from '@/lib/db';
 import PosShell from '../PosShell';
 import ReturnForm from './ReturnForm';
@@ -58,6 +58,7 @@ export default async function Returns({ searchParams }) {
             pointsPaid={sale.points_used}
             saleTotal={Number(sale.total)}
             hasMember={Boolean(sale.member_id)}
+            terminals={await activeTerminals()}
             items={found.items.map((i) => ({ id: i.id, name: i.name, sku: i.sku, qty: i.qty, returned: i.returned, unitPrice: Number(i.unit_price), total: Number(i.total), refunded: Number(i.refunded), restockable: Boolean(i.variant_id) }))}
           />
         </div>

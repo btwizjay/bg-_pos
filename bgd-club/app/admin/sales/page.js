@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import Link from 'next/link';
 import { q } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
@@ -20,7 +21,7 @@ export default async function Sales({ searchParams }) {
   const page = Math.max(1, Number(sp.page) || 1);
   const done = `${where} AND s.status = 'DONE'`;
 
-  const [{ rows: k }, { rows: pay }, { rows: top }, { rows: list }, { rows: count }, { rows: users }] = await Promise.all([
+  const [{ rows: k }, { rows: pay }, { rows: top }, { rows: list }, { rows: count }, { rows: users }, { rows: machines }] = await Promise.all([
     q(`SELECT count(*) FILTER (WHERE s.kind = 'SALE')::int AS bills,
          COALESCE(sum(s.total) FILTER (WHERE s.kind = 'SALE'), 0)::bigint AS sales,
          COALESCE(sum(s.discount) FILTER (WHERE s.kind = 'SALE'), 0)::bigint AS discounts,
@@ -39,6 +40,10 @@ export default async function Sales({ searchParams }) {
        ${where} ORDER BY s.created_at DESC LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`, params),
     q(`SELECT count(*)::int AS n FROM sales s ${where}`, params),
     q('SELECT id, name FROM users ORDER BY name'),
+    q(`SELECT COALESCE(t.name, 'No machine chosen') AS name, COALESCE(sum(p.amount) FILTER (WHERE s.kind = 'SALE'), 0)::bigint AS sales,
+         COALESCE(sum(p.amount) FILTER (WHERE s.kind = 'RETURN'), 0)::bigint AS refunds
+       FROM sales s JOIN sale_payments p ON p.sale_id = s.id LEFT JOIN pay_terminals t ON t.id = p.terminal_id
+       ${done} AND p.method = 'CARD' GROUP BY t.id, t.name, t.sort_order ORDER BY t.sort_order NULLS LAST, t.name NULLS LAST`, params),
   ]);
   const K = k[0];
   const net = Number(K.sales) - Number(K.returns);
@@ -97,7 +102,14 @@ export default async function Sales({ searchParams }) {
               {Object.entries(PAY_METHODS).map(([m, label]) => {
                 const r = byMethod(m);
                 const f2 = (v) => (m === 'POINTS' ? `${pts(v)} pts` : rs(v));
-                return <tr key={m}><td>{label}</td><td className="right num">{f2(r.sales)}</td><td className="right num">{f2(r.refunds)}</td><td className="right num"><b>{f2(Number(r.sales) - Number(r.refunds))}</b></td></tr>;
+                return (
+                  <Fragment key={m}>
+                    <tr><td>{label}</td><td className="right num">{f2(r.sales)}</td><td className="right num">{f2(r.refunds)}</td><td className="right num"><b>{f2(Number(r.sales) - Number(r.refunds))}</b></td></tr>
+                    {m === 'CARD' && machines.length > 0 && machines.map((t) => (
+                      <tr key={`t-${t.name}`} className="sub-row"><td className="small">&nbsp;&nbsp;{t.name}</td><td className="right num small">{rs(t.sales)}</td><td className="right num small">{rs(t.refunds)}</td><td className="right num small">{rs(Number(t.sales) - Number(t.refunds))}</td></tr>
+                    ))}
+                  </Fragment>
+                );
               })}
             </tbody>
           </table>

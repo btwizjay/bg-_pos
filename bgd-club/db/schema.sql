@@ -403,3 +403,29 @@ ALTER TABLE stock_moves ADD COLUMN IF NOT EXISTS grn_id INT REFERENCES grns(id) 
 -- The total printed on the supplier invoice. Suppliers round line amounts their own way, so it can differ by a
 -- few cents from quantity x unit price; what is paid follows the printed total.
 ALTER TABLE grns ADD COLUMN IF NOT EXISTS invoice_total NUMERIC(14,2);
+
+-- Card machines and other payment providers (one per bank terminal, plus MintPay and the like). A CARD payment
+-- names the machine it went through, so each machine's takings can be matched to its bank settlement.
+CREATE TABLE IF NOT EXISTS pay_terminals (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,
+  kind       TEXT NOT NULL DEFAULT 'CARD' CHECK (kind IN ('CARD','OTHER')),
+  active     BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS terminal_id INT REFERENCES pay_terminals(id) ON DELETE SET NULL;
+ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS card_type TEXT NOT NULL DEFAULT '';
+ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS card_last4 TEXT NOT NULL DEFAULT '';
+ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS approval_code TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS sale_payments_terminal_idx ON sale_payments (terminal_id) WHERE terminal_id IS NOT NULL;
+
+-- Each time the cash drawer was opened without a sale ("No sale"), with who and why.
+CREATE TABLE IF NOT EXISTS drawer_opens (
+  id         SERIAL PRIMARY KEY,
+  shift_id   INT REFERENCES shifts(id) ON DELETE CASCADE,
+  reason     TEXT NOT NULL DEFAULT '',
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS drawer_opens_shift_idx ON drawer_opens (shift_id);

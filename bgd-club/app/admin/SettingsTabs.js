@@ -9,6 +9,7 @@ const TABS = [
   ['/admin/settings', 'General'],
   ['/admin/tiers', 'Tiers'],
   ['/admin/users', 'Team'],
+  ['/admin/payments', 'Card machines'],
   ['/admin/qr', 'QR code'],
   ['/admin/activity', 'Activity'],
 ];

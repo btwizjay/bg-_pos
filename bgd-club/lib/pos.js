@@ -1,6 +1,6 @@
 import { q, tx } from './db';
 import { memberNo, rs, pts } from './format';
-import { priceBill, settle, receiptNo, variantLabel } from './pos-calc';
+import { priceBill, settle, receiptNo, variantLabel, cardLabel, CARD_TYPES } from './pos-calc';
 import { recordPurchase, refreshSpend, PurchaseRefused } from './members';
 import { recomputeMember } from './tiers';
 import { refreshPoints, spendVerifiedCode, PointsRefused } from './points';
@@ -60,7 +60,7 @@ export async function openShift({ userId, float }) {
 export async function shiftSummary(shiftId, db = { query: q }) {
   // One after another: inside a transaction they share one connection, which runs a query at a time.
   const run = async (list) => { const out = []; for (const [sql, params] of list) out.push(await db.query(sql, params)); return out; };
-  const [{ rows: shiftRows }, { rows: pay }, { rows: counts }, { rows: moves }] = await run([
+  const [{ rows: shiftRows }, { rows: pay }, { rows: counts }, { rows: moves }, { rows: machines }, { rows: drawer }] = await run([
     ['SELECT s.*, u.name AS user_name FROM shifts s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = $1', [shiftId]],
     [
       `SELECT s.kind, p.method, COALESCE(sum(p.amount), 0)::bigint AS amount
@@ -86,6 +86,21 @@ export async function shiftSummary(shiftId, db = { query: q }) {
        FROM cash_moves WHERE shift_id = $1`,
       [shiftId]
     ],
+    [
+      `SELECT COALESCE(t.name, 'Card, no machine chosen') AS name, t.sort_order,
+              COALESCE(sum(p.amount) FILTER (WHERE s.kind = 'SALE'), 0)::bigint AS sales,
+              COALESCE(sum(p.amount) FILTER (WHERE s.kind = 'RETURN'), 0)::bigint AS refunds,
+              count(*) FILTER (WHERE s.kind = 'SALE')::int AS slips
+       FROM sales s JOIN sale_payments p ON p.sale_id = s.id LEFT JOIN pay_terminals t ON t.id = p.terminal_id
+       WHERE s.shift_id = $1 AND s.status = 'DONE' AND p.method = 'CARD'
+       GROUP BY t.id, t.name, t.sort_order ORDER BY t.sort_order NULLS LAST, t.name NULLS LAST`,
+      [shiftId]
+    ],
+    [
+      `SELECT d.created_at, d.reason, u.name AS by_name FROM drawer_opens d LEFT JOIN users u ON u.id = d.created_by
+       WHERE d.shift_id = $1 ORDER BY d.created_at`,
+      [shiftId]
+    ],
   ]);
   const shift = shiftRows[0];
   if (!shift) return null;
@@ -106,6 +121,8 @@ export async function shiftSummary(shiftId, db = { query: q }) {
     returnsTotal: Number(c.returns_total),
     net: Number(c.sales_total) - Number(c.returns_total),
     vat: Number(c.vat),
+    machines: machines.map((m) => ({ name: m.name, sales: Number(m.sales), refunds: Number(m.refunds), net: Number(m.sales) - Number(m.refunds), slips: m.slips })),
+    drawerOpens: drawer,
     cashIn: Number(mv.cash_in),
     cashOut: Number(mv.cash_out),
     expected,
@@ -192,6 +209,44 @@ export async function makeSku(db, productId, size, colour) {
 /* ---------- Bills ---------- */
 
 const money = (v) => Math.max(Math.round(Number(v) || 0), 0);
+const MAX_CARD_LINES = 4;
+
+// The card and provider lines of a payment: [{ terminalId, amount, cardType, last4, approval }]. The till sends
+// pay.cards; an older till sends one pay.card amount with pay.cardRef.
+export function readCardLines(pay = {}) {
+  if (!Array.isArray(pay.cards)) {
+    const amount = money(pay.card);
+    return amount > 0 ? [{ terminalId: null, amount, cardType: '', last4: '', approval: '', ref: String(pay.cardRef || '').trim().slice(0, 60) }] : [];
+  }
+  return pay.cards.slice(0, MAX_CARD_LINES).map((c) => ({
+    terminalId: Number.isInteger(Number(c?.terminalId)) && Number(c.terminalId) > 0 ? Number(c.terminalId) : null,
+    amount: money(String(c?.amount ?? '').replace(/[^\d.]/g, '')),
+    cardType: CARD_TYPES[c?.cardType] ? c.cardType : '',
+    last4: String(c?.last4 || '').replace(/\D/g, '').slice(-4),
+    approval: String(c?.approval || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 12).toUpperCase(),
+    ref: '',
+  })).filter((c) => c.amount > 0);
+}
+
+// Checks the machines named on card lines are set up and in use. Returns a Map of id → terminal.
+async function checkTerminals(db, cardLines) {
+  const ids = [...new Set(cardLines.map((c) => c.terminalId).filter(Boolean))];
+  if (ids.length === 0) return new Map();
+  const { rows } = await db.query('SELECT id, name, kind FROM pay_terminals WHERE id = ANY($1::int[]) AND active', [ids]);
+  const map = new Map(rows.map((t) => [t.id, t]));
+  for (const id of ids) if (!map.has(id)) throw new PosRefused('A card machine on this payment is no longer in use. Choose another.');
+  return map;
+}
+
+async function insertCardPayment(db, saleId, c, terminals) {
+  const t = c.terminalId ? terminals.get(c.terminalId) : null;
+  const reference = c.ref || cardLabel({ card_type: c.cardType, card_last4: c.last4, approval_code: c.approval }, t?.name);
+  await db.query(
+    `INSERT INTO sale_payments (sale_id, method, amount, reference, terminal_id, card_type, card_last4, approval_code)
+     VALUES ($1,'CARD',$2,$3,$4,$5,$6,$7)`,
+    [saleId, c.amount, reference.slice(0, 120), t?.id || null, c.cardType, c.last4, c.approval]
+  );
+}
 
 // Completes a bill. `cart` is what the till sends:
 //   { lines: [{ variantId, qty, discount: { type, value } }], billDiscount, memberId, pointsCodeId,
@@ -279,7 +334,9 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
       if (!rows[0]) throw new PosRefused('That member no longer exists. Take them off the bill.');
     }
 
-    const card = money(pay.card);
+    const cardLines = readCardLines(pay);
+    const terminals = await checkTerminals(db, cardLines);
+    const card = cardLines.reduce((a, c) => a + c.amount, 0);
     const bank = money(pay.bank);
     const tendered = money(pay.cashTendered);
     const st = settle(bill.total, { points: codePoints, card, bank, cashTendered: tendered });
@@ -310,9 +367,9 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
       await moveStock(db, { variantId: v.id, qty: -l.qty, kind: 'SALE', saleId, note: no, userId: user.id });
     }
 
+    for (const c of cardLines) await insertCardPayment(db, saleId, c, terminals);
     const payments = [
       ['POINTS', codePoints, ''],
-      ['CARD', card, String(pay.cardRef || '').trim().slice(0, 60)],
       ['BANK', bank, String(pay.bankRef || '').trim().slice(0, 60)],
       ['CASH', st.cash, ''],
     ];
@@ -367,7 +424,7 @@ export async function saleForReturn(saleId) {
 
 // Returns items from a bill. `items`: [{ itemId, qty, restock }]. method: how money goes back (CASH, CARD, BANK).
 // Returns { saleId, receiptNo, refund, pointsBack }.
-export async function returnSale({ user, saleId, items, method, reference = '', note = '', foundingTierId }) {
+export async function returnSale({ user, saleId, items, method, reference = '', terminalId = null, note = '', foundingTierId }) {
   if (!['CASH', 'CARD', 'BANK'].includes(method)) throw new PosRefused('Choose how the money goes back.');
   const wanted = (Array.isArray(items) ? items : [])
     .map((i) => ({ itemId: Number(i.itemId), qty: Math.floor(Number(i.qty) || 0), restock: i.restock !== false }))
@@ -431,7 +488,13 @@ export async function returnSale({ user, saleId, items, method, reference = '', 
       );
       if (l.restock && l.item.variant_id) await moveStock(db, { variantId: l.item.variant_id, qty: l.qty, kind: 'RETURN', saleId: returnId, note: no, userId: user.id });
     }
-    if (moneyBack > 0) await db.query('INSERT INTO sale_payments (sale_id, method, amount, reference) VALUES ($1,$2,$3,$4)', [returnId, method, moneyBack, String(reference || '').trim().slice(0, 60)]);
+    if (moneyBack > 0 && method === 'CARD') {
+      // Refunded on a card machine: the machine's takings go down by it.
+      const line = { terminalId: Number(terminalId) > 0 ? Number(terminalId) : null, amount: moneyBack, cardType: '', last4: '', approval: '', ref: String(reference || '').trim().slice(0, 60) };
+      const terminals = await checkTerminals(db, [line]);
+      if (!line.ref && line.terminalId) line.ref = terminals.get(line.terminalId).name;
+      await insertCardPayment(db, returnId, line, terminals);
+    } else if (moneyBack > 0) await db.query('INSERT INTO sale_payments (sale_id, method, amount, reference) VALUES ($1,$2,$3,$4)', [returnId, method, moneyBack, String(reference || '').trim().slice(0, 60)]);
     if (pointsBack > 0) await db.query("INSERT INTO sale_payments (sale_id, method, amount) VALUES ($1,'POINTS',$2)", [returnId, pointsBack]);
 
     let purchaseId = null;
@@ -500,7 +563,7 @@ export async function loadSale(saleId) {
        FROM sales s LEFT JOIN members m ON m.id = s.member_id LEFT JOIN tiers t ON t.id = m.tier_id
        LEFT JOIN users u ON u.id = s.created_by LEFT JOIN users vu ON vu.id = s.voided_by WHERE s.id = $1`, [saleId]),
     q('SELECT * FROM sale_items WHERE sale_id = $1 ORDER BY id', [saleId]),
-    q("SELECT * FROM sale_payments WHERE sale_id = $1 ORDER BY CASE method WHEN 'POINTS' THEN 0 WHEN 'CARD' THEN 1 WHEN 'BANK' THEN 2 ELSE 3 END", [saleId]),
+    q("SELECT p.*, t.name AS terminal_name FROM sale_payments p LEFT JOIN pay_terminals t ON t.id = p.terminal_id WHERE p.sale_id = $1 ORDER BY CASE p.method WHEN 'POINTS' THEN 0 WHEN 'CARD' THEN 1 WHEN 'BANK' THEN 2 ELSE 3 END, p.id", [saleId]),
   ]);
   const sale = rows[0];
   if (!sale) return null;
@@ -510,4 +573,20 @@ export async function loadSale(saleId) {
     earned = l[0]?.points || 0;
   }
   return { sale, items, payments, earned };
+}
+
+/* ---------- Card machines and the cash drawer ---------- */
+
+// The card machines and providers the till offers, in the owner's order.
+export async function activeTerminals() {
+  const { rows } = await q('SELECT id, name, kind FROM pay_terminals WHERE active ORDER BY sort_order, name');
+  return rows;
+}
+
+// Records the drawer being opened without a sale. Refused without an open shift.
+export async function logDrawerOpen({ userId, reason }) {
+  const shift = await openShiftFor(userId);
+  if (!shift) throw new PosRefused('Open your shift first.');
+  await q('INSERT INTO drawer_opens (shift_id, reason, created_by) VALUES ($1,$2,$3)', [shift.id, String(reason || '').trim().slice(0, 120), userId]);
+  return shift.id;
 }

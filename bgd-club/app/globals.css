@@ -684,6 +684,23 @@ kbd { font-family: var(--font); font-size: 10px; border: 1px solid currentColor;
 .pos-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 .pos-row .reg-field { flex: 1; min-width: 200px; }
 .pos-pay-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; }
+.pos-drawer-btn { flex: none; background: transparent; color: #CFC8BE; border: 1px solid #3A3631; border-radius: var(--radius); font-size: 13px; padding: 6px 12px; cursor: pointer; }
+.pos-drawer-btn:hover:not(:disabled) { color: var(--white); border-color: #6A645C; }
+.pos-drawer-box { width: min(520px, 100%); }
+.pos-pay-cards { border: 1px solid var(--limestone); background: var(--white); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.pos-pay-cards h3 { margin: 0; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; font-weight: 500; }
+.pos-pay-cards h3 small { text-transform: none; letter-spacing: 0; color: var(--muted); font-weight: 400; margin-left: 6px; }
+.pos-pay-machines { display: flex; flex-wrap: wrap; gap: 8px; }
+.pos-pay-machines button { background: var(--plaster); border: 1px solid var(--limestone); border-radius: var(--radius); padding: 10px 16px; font-size: 15px; font-weight: 500; cursor: pointer; }
+.pos-pay-machines button:hover:not(:disabled) { border-color: var(--black); }
+.pos-pay-machines button:disabled { opacity: .45; cursor: default; }
+.pos-card-line { display: grid; grid-template-columns: 110px 1.2fr 1fr .8fr 1.1fr 32px; gap: 10px; align-items: end; border-top: 1px solid var(--limestone); padding-top: 10px; }
+.pos-card-line .reg-field input { font-size: 18px; }
+.pos-card-line .reg-field select { font-size: 15px; padding: 9px 6px; width: 100%; }
+.pos-card-name { font-size: 14px; padding-bottom: 12px; }
+.pos-card-wide { grid-column: span 3; }
+.pos-card-x { background: none; border: none; font-size: 24px; line-height: 1; cursor: pointer; color: var(--muted); padding-bottom: 10px; }
+.pos-card-x:hover { color: var(--black); }
 .pos-pay-cash { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--limestone); padding-top: 14px; }
 .pos-pay-cash .reg-field input { font-size: 30px; font-weight: 500; }
 .pos-pay-quick { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -731,6 +748,8 @@ kbd { font-family: var(--font); font-size: 10px; border: 1px solid currentColor;
   .pos-left { padding-bottom: 16px; }
   .pos-links { order: 3; flex-basis: 100%; margin-left: 0; }
   .pos-pay-grid { grid-template-columns: 1fr; }
+  .pos-card-line { grid-template-columns: 1fr 1fr; }
+  .pos-card-name, .pos-card-wide { grid-column: 1 / -1; }
 }
 
 /* Products: each variant as a row with its own forms tucked away. */
@@ -851,4 +870,17 @@ table.t.grn-lines tfoot td { border-top: 2px solid var(--black); background: var
   .claim { max-width: none; font-size: 11pt; }
   .claim-table th, .grn-lines th { color: #000; background: none; border-bottom: 1px solid #000; }
   table.t.grn-lines tr.short td { background: none; font-weight: 700; }
+}
+
+/* Sales: card takings per machine under the Card row. */
+.t tr.sub-row td { padding-top: 4px; padding-bottom: 4px; color: var(--muted); }
+
+/* The drawer-kick page: on screen a note, on paper as little as the printer allows. */
+@page drawer { size: 80mm 6mm; margin: 0; }
+.drawer-kick { page: drawer; padding: 24px; font-size: 14px; text-align: center; }
+.drawer-kick-print { display: none; }
+@media print {
+  .drawer-kick { padding: 0; }
+  .drawer-kick-screen { display: none; }
+  .drawer-kick-print { display: block; margin: 0; font-size: 4px; color: #fff; }
 }

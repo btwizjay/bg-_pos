@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { q } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { memberNo, dateTime, rs, pts } from '@/lib/format';
-import { receiptNo, PAY_METHODS } from '@/lib/pos-calc';
+import { receiptNo, PAY_METHODS, cardLabel } from '@/lib/pos-calc';
 import { loadSale } from '@/lib/pos';
 import { voidSaleAction } from '../actions';
 import Flash from '../../Flash';
@@ -72,7 +72,7 @@ export default async function SalePage({ params, searchParams }) {
               {payments.map((p) => (
                 <span key={p.id} style={{ display: 'contents' }}>
                   <dt>{PAY_METHODS[p.method]}</dt>
-                  <dd className="num">{p.method === 'POINTS' ? `${pts(p.amount)} points` : rs(p.amount)}{p.reference ? ` · ${p.reference}` : ''}</dd>
+                  <dd className="num">{p.method === 'POINTS' ? `${pts(p.amount)} points` : rs(p.amount)}{p.method === 'CARD' && (p.terminal_id || p.card_type || p.approval_code) ? ` · ${cardLabel(p)}` : p.reference ? ` · ${p.reference}` : ''}</dd>
                 </span>
               ))}
               {Number(sale.cash_tendered) > 0 && <><dt>Cash handed over</dt><dd className="num">{rs(sale.cash_tendered)}, change {rs(sale.change_given)}</dd></>}
