@@ -17,6 +17,11 @@ import { refreshPoints, spendVerifiedCode, PointsRefused } from './points';
 export class PosRefused extends Error {}
 
 const MAX_LINES = 200;
+
+// A SKU as recorded: trimmed, without inner spaces, in capitals, so the same code always groups together.
+export function cleanSku(v) {
+  return String(v ?? '').trim().replace(/\s+/g, '').toUpperCase().slice(0, 60);
+}
 const MAX_QTY = 999;
 
 // The POS settings as numbers and flags.
@@ -196,9 +201,25 @@ const money = (v) => Math.max(Math.round(Number(v) || 0), 0);
 export async function completeSale({ user, cart, settings, foundingTierId }) {
   const ps = posSettings(settings);
   const input = Array.isArray(cart?.lines) ? cart.lines.slice(0, MAX_LINES) : [];
-  const lines = input
-    .map((l) => ({ variantId: Number(l.variantId), qty: Math.min(Math.floor(Number(l.qty) || 0), MAX_QTY), discount: l.discount && { type: l.discount.type === 'pct' ? 'pct' : 'rs', value: Number(l.discount.value) || 0 } }))
-    .filter((l) => Number.isInteger(l.variantId) && l.qty > 0);
+  // A line is a catalogue variant ({ variantId }) or an open SKU ({ sku, price, name }): any code the cashier
+  // scanned or typed, at the price they entered, whether or not the catalogue knows it.
+  const lines = [];
+  for (const l of input) {
+    const qty = Math.min(Math.floor(Number(l.qty) || 0), MAX_QTY);
+    const discount = l.discount && { type: l.discount.type === 'pct' ? 'pct' : 'rs', value: Number(l.discount.value) || 0 };
+    if (qty <= 0) continue;
+    if (l.variantId) {
+      const variantId = Number(l.variantId);
+      if (Number.isInteger(variantId)) lines.push({ variantId, qty, discount });
+      continue;
+    }
+    const sku = cleanSku(l.sku);
+    if (!sku) throw new PosRefused('An item on the bill has no SKU. Remove it and scan it again.');
+    const price = Math.round(Number(l.price));
+    if (!Number.isFinite(price) || price < 0 || price > 100000000) throw new PosRefused(`Enter the price for ${sku}.`);
+    const name = String(l.name || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+    lines.push({ open: true, sku, unitPrice: price, name: name ? `${name} · ${sku}` : sku, qty, discount });
+  }
   if (lines.length === 0) throw new PosRefused('The bill is empty. Scan an item first.');
   const memberId = cart.memberId ? Number(cart.memberId) : null;
   const codeId = cart.pointsCodeId ? Number(cart.pointsCodeId) : null;
@@ -211,11 +232,12 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
     if (!shifts[0]) throw new PosRefused('Open your shift on the till first.');
     const shiftId = shifts[0].id;
 
-    // Lock the variants, so two tills selling the last one count stock correctly.
-    const ids = [...new Set(lines.map((l) => l.variantId))];
+    // Lock the variants, so two tills selling the last one count stock correctly. Open SKUs have no stock.
+    const ids = [...new Set(lines.filter((l) => !l.open).map((l) => l.variantId))];
     const { rows: variants } = await db.query(`${VARIANT_SELECT} WHERE v.id = ANY($1::int[]) FOR UPDATE OF v`, [ids]);
     const byId = new Map(variants.map((v) => [v.id, v]));
     for (const l of lines) {
+      if (l.open) continue;
       const v = byId.get(l.variantId);
       if (!v) throw new PosRefused('An item on the bill no longer exists. Remove it and scan it again.');
       if (!v.active || !v.product_active) throw new PosRefused(`${variantLabel(v)} is no longer on sale.`);
@@ -223,13 +245,13 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
     if (!ps.allowNegativeStock) {
       for (const id of ids) {
         const v = byId.get(id);
-        const want = lines.filter((l) => l.variantId === id).reduce((a, l) => a + l.qty, 0);
+        const want = lines.filter((l) => !l.open && l.variantId === id).reduce((a, l) => a + l.qty, 0);
         if (want > v.stock) throw new PosRefused(`Only ${v.stock} of ${variantLabel(v)} in stock.`);
       }
     }
 
     const bill = priceBill(
-      lines.map((l) => ({ ...l, unitPrice: variantPrice(byId.get(l.variantId)) })),
+      lines.map((l) => (l.open ? l : { ...l, unitPrice: variantPrice(byId.get(l.variantId)) })),
       cart.billDiscount && { type: cart.billDiscount.type === 'pct' ? 'pct' : 'rs', value: Number(cart.billDiscount.value) || 0 },
       ps.vatPct
     );
@@ -266,6 +288,13 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
     const no = receiptNo({ id: saleId, kind: 'SALE' });
 
     for (const l of bill.lines) {
+      if (l.open) {
+        await db.query(
+          'INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total, open_sku, restocked) VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,TRUE,FALSE)',
+          [saleId, l.name, l.sku, l.qty, l.unitPrice, l.discount, l.total]
+        );
+        continue;
+      }
       const v = byId.get(l.variantId);
       await db.query(
         'INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
@@ -389,9 +418,9 @@ export async function returnSale({ user, saleId, items, method, reference = '', 
     const no = receiptNo({ id: returnId, kind: 'RETURN' });
     for (const l of lines) {
       await db.query(
-        `INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total, original_item_id, restocked)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [returnId, l.item.variant_id, l.item.name, l.item.sku, l.qty, l.item.unit_price, l.gross - l.total, l.total, l.item.id, l.restock && Boolean(l.item.variant_id)]
+        `INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total, original_item_id, restocked, open_sku)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [returnId, l.item.variant_id, l.item.name, l.item.sku, l.qty, l.item.unit_price, l.gross - l.total, l.total, l.item.id, l.restock && Boolean(l.item.variant_id), l.item.open_sku]
       );
       if (l.restock && l.item.variant_id) await moveStock(db, { variantId: l.item.variant_id, qty: l.qty, kind: 'RETURN', saleId: returnId, note: no, userId: user.id });
     }

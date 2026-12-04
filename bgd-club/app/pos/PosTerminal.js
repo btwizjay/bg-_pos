@@ -50,7 +50,7 @@ function DiscountEditor({ value, onSave, onCancel, title }) {
   );
 }
 
-export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, minRedeem, floatLabel }) {
+export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, stockLimits, minRedeem, floatLabel }) {
   const CART_KEY = `bgd-pos-cart-${user.id}`;
   const HOLDS_KEY = `bgd-pos-holds-${user.id}`;
   const PRINT_KEY = 'bgd-pos-autoprint';
@@ -124,8 +124,20 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
       }
       return { ...c, lines: [...c.lines, { key: newKey(), variantId: v.id, label: v.label, sku: v.sku, price: v.price, stock: v.stock, qty, discount: null }] };
     });
-    flash(v.stock - qty < 0 ? `${v.label}: the console shows ${v.stock} in stock. Sold anyway; check the count later.` : null, 'warn');
+    // Stock counts only matter when the owner has switched stock limits on; otherwise a sale is never held up.
+    flash(stockLimits && v.stock - qty < 0 ? `${v.label}: only ${v.stock} in stock, so this bill will be refused. Ask the owner.` : null, 'warn');
     setResults(null);
+  }
+
+  // An item sold by its SKU alone, at the price the cashier enters. Each entry is its own line, so the same SKU
+  // can go on the bill as many times as it leaves the shop.
+  function addOpen({ sku, price, name, qty }) {
+    wakeScreen();
+    const label = name ? `${name} · ${sku}` : sku;
+    setCart((c) => ({ ...c, lines: [...c.lines, { key: newKey(), open: true, sku, name, label, price, qty, discount: null }] }));
+    setResults(null);
+    flash(null);
+    focusScan();
   }
 
   function setMember(m) {
@@ -219,7 +231,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
     const receipt = autoPrint ? window.open('about:blank', 'bgd-receipt', 'popup,width=420,height=760') : null;
     try {
       const r = await tillComplete({
-        lines: cart.lines.map((l) => ({ variantId: l.variantId, qty: l.qty, discount: l.discount })),
+        lines: cart.lines.map((l) => (l.open ? { sku: l.sku, price: l.price, name: l.name, qty: l.qty, discount: l.discount } : { variantId: l.variantId, qty: l.qty, discount: l.discount })),
         billDiscount: cart.billDiscount,
         memberId: cart.member?.id || null,
         pointsCodeId: cart.points?.verified ? cart.points.codeId : null,
@@ -280,6 +292,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
         <nav className="pos-links">
           <Link href="/pos/returns">Returns</Link>
           <Link href="/pos/shift">Shift</Link>
+          <Link href="/admin/sales/skus">SKU report</Link>
           <Link href="/register">Register a member</Link>
           <Link href="/admin">Console</Link>
         </nav>
@@ -337,6 +350,9 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
                 </ul>
               </>
             )}
+            {results.openSku && (
+              <OpenSkuForm key={results.openSku} sku={results.openSku} qty={results.qty} first={!results.matches?.length && !results.members?.length} onAdd={addOpen} />
+            )}
             {results.registerPhone && <p className="small"><Link href={`/register?phone=${encodeURIComponent(results.registerPhone)}`}>Register this customer</Link> (the bill stays here).</p>}
             <button type="button" className="btn ghost small" onClick={() => { setResults(null); focusScan(); }}>Close</button>
           </div>
@@ -369,7 +385,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
                       ) : (
                         <button type="button" className="pos-line-btn" onClick={() => setEditing(l.key)}>
                           <b>{l.label}</b>
-                          <small>{l.sku}{l.ownDiscount > 0 ? ` · ${discountText(l.discount)} off` : ''}</small>
+                          <small>{l.open ? 'Not in the catalogue' : l.sku}{l.ownDiscount > 0 ? ` · ${discountText(l.discount)} off` : ''}</small>
                         </button>
                       )}
                     </td>
@@ -493,6 +509,23 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
         </div>
       )}
     </main>
+  );
+}
+
+// Sell a code the catalogue does not know: the cashier enters the price from the tag, and a description if
+// they like. Shown first, with the price box ready, when a scan matches nothing.
+function OpenSkuForm({ sku, qty, first, onAdd }) {
+  const [price, setPrice] = useState('');
+  const [name, setName] = useState('');
+  return (
+    <form className={`pos-open-sku${first ? ' first' : ''}`} onSubmit={(e) => { e.preventDefault(); if (price.trim() !== '') onAdd({ sku, price: num(price), name: name.trim(), qty }); }}>
+      <p className="pos-results-head">{first ? `${sku} is not in the catalogue. Sell it by its SKU` : `Or sell ${sku} by its SKU`}{qty > 1 ? `, ${qty} of them` : ''}</p>
+      <div className="pos-row">
+        <label className="reg-field"><span>Price from the tag (Rs)</span><input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="numeric" placeholder="7,990" autoFocus={first} required /></label>
+        <label className="reg-field"><span>Description</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional, for example Linen shirt" maxLength={120} /></label>
+        <button type="submit" className="btn" disabled={price.trim() === ''}>Add {sku}</button>
+      </div>
+    </form>
   );
 }
 

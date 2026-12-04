@@ -75,6 +75,7 @@ export default async function ShiftPage({ searchParams }) {
 
       <div className="card">
         <h2>Bills this shift</h2>
+        <p className="small muted" style={{ marginTop: -6 }}>Checking against the stock ledgers? <Link href="/admin/sales/skus">Today&rsquo;s SKU report</Link> lists every item out, by SKU, to print or download.</p>
         {bills.length === 0 ? <p className="small muted">No bills yet.</p> : (
           <div className="table-scroll">
             <table className="t">

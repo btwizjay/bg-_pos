@@ -20,6 +20,8 @@ export default function Nav({ owner }) {
     // Everyone sees stock and takes in deliveries; owners add products and set prices.
     ['/admin/products', 'Products'],
   ];
+  // Staff check the day's SKUs against the paper ledgers at closing; owners reach it under Sales.
+  if (!owner) items.push(['/admin/sales/skus', 'SKU report']);
   const ownerItems = [
     ['/admin/sales', 'Sales'],
     ['/admin/broadcasts', 'Broadcasts'],

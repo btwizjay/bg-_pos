@@ -329,3 +329,10 @@ CREATE INDEX IF NOT EXISTS stock_moves_variant_idx ON stock_moves (variant_id, c
 -- never spent on a bill that was not completed.
 ALTER TABLE points_codes ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
 ALTER TABLE points_ledger ADD COLUMN IF NOT EXISTS sale_id INT REFERENCES sales(id) ON DELETE SET NULL;
+
+-- Open SKUs: an item can be sold by any SKU the cashier scans or types, even one that is not in the catalogue,
+-- at the price they enter. Such lines have no variant and never touch stock; open_sku marks them. Every line is
+-- an outgoing record (receipt, time, SKU, price) for the end-of-day SKU report, so the same SKU may appear any
+-- number of times on a bill or in a day.
+ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS open_sku BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS sale_items_sku_idx ON sale_items (upper(sku));

@@ -11,7 +11,7 @@ import { memberFilters } from '@/lib/members';
 import { requestPointsCode, verifyPointsCode, sendPointsSms } from '@/lib/points';
 import { PAY_METHODS } from '@/lib/pos-calc';
 import {
-  PosRefused, findForTill, completeSale, returnSale, openShift, openShiftFor, addCashMove, closeShift,
+  PosRefused, findForTill, cleanSku, completeSale, returnSale, openShift, openShiftFor, addCashMove, closeShift,
 } from '@/lib/pos';
 
 const money = (v) => Math.round(Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0);
@@ -54,13 +54,15 @@ export async function tillSearch(raw) {
     return { matches: [], members: [], note: 'No member with that mobile. Register them, then scan their ticket.', registerPhone: text };
   }
 
+  // A single word or code can always be sold as an open SKU, even if the catalogue has never heard of it.
+  const openSku = /^\S{2,60}$/.test(text) ? cleanSku(text) : null;
   let members = [];
   if (text.replace(/\W/g, '').length >= 3) {
     const { where, params } = memberFilters({ q: text });
     const { rows } = await q(`SELECT m.id, m.full_name, m.phone, t.name AS tier FROM members m LEFT JOIN tiers t ON t.id = m.tier_id ${where} ORDER BY m.full_name LIMIT 5`, params);
     members = rows.map((r) => ({ id: r.id, memberNo: memberNo(r.id), name: r.full_name, phone: displayPhone(r.phone), tier: r.tier }));
   }
-  return { matches: found.matches, members, note: found.matches.length || members.length ? '' : `Nothing found for “${text}”.` };
+  return { matches: found.matches, members, openSku, note: found.matches.length || members.length || openSku ? '' : `Nothing found for “${text}”.` };
 }
 
 export async function tillPickMember(id) {

@@ -51,8 +51,8 @@ export default async function Settings({ searchParams }) {
           </div>
           <div className="form" style={{ marginTop: 14 }}>
             <div className="field"><label htmlFor="pos_receipt_footer">Receipt footer</label><input id="pos_receipt_footer" name="pos_receipt_footer" defaultValue={s.pos_receipt_footer ?? ''} /><div className="hint">For example the exchange policy.</div></div>
-            <label className="check"><input type="checkbox" name="pos_allow_negative_stock" defaultChecked={s.pos_allow_negative_stock !== ''} /> Sell items even when the console shows none in stock</label>
-            <div className="hint" style={{ marginTop: -8 }}>Keep this on until the stock counts are right. The till warns the cashier, and the count goes below zero until it is corrected.</div>
+            <label className="check"><input type="checkbox" name="pos_allow_negative_stock" defaultChecked={s.pos_allow_negative_stock !== ''} /> Never hold up a sale over stock counts</label>
+            <div className="hint" style={{ marginTop: -8 }}>Keep this on while stock is kept on paper. Every SKU sells freely, any number of times, including SKUs not in the catalogue (the cashier enters the price), and each one is recorded for the SKU report. Turn it off only once the counts in Products are right: then the till refuses to sell more than the count.</div>
           </div>
         </div>
         <div className="card">

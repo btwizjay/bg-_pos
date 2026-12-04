@@ -46,6 +46,7 @@ export default async function PosPage({ searchParams }) {
       shift={{ id: shift.id, openedAt: shift.opened_at.toISOString?.() || String(shift.opened_at) }}
       vatPct={ps.vatPct}
       staffMaxDiscountPct={ps.staffMaxDiscountPct}
+      stockLimits={!ps.allowNegativeStock}
       minRedeem={Number(s.points_min_redeem) || 0}
       floatLabel={rs(shift.opening_float)}
     />

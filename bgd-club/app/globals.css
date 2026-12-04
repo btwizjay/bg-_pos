@@ -812,3 +812,17 @@ kbd { font-family: var(--font); font-size: 10px; border: 1px solid currentColor;
   .label { box-shadow: none; page-break-after: always; break-after: page; }
   .label-tools { display: none; }
 }
+/* Selling a SKU the catalogue does not know. */
+.pos-open-sku { width: 100%; border-top: 1px solid var(--limestone); padding-top: 10px; }
+.pos-open-sku.first { border-top: 0; padding-top: 0; }
+.pos-open-sku .reg-field { margin-bottom: 0; }
+.pos-open-sku .reg-field input { font-size: 18px; }
+/* The SKU report prints as a plain list: no sidebar, tabs or filters. */
+.sku-report tfoot td { border-top: 2px solid var(--black); background: var(--white) !important; }
+@media print {
+  .admin { display: block; background: none; }
+  .admin > .side, .set-tabs, .no-print { display: none !important; }
+  .admin > .main { padding: 0; }
+  .sku-report { font-size: 11px; }
+  .sku-report th { color: #000; background: none; border-bottom: 1px solid #000; }
+}
