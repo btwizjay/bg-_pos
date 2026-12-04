@@ -1,0 +1,39 @@
+/* ---------- Joining from the QR code (/join), under the Launch Arc poster ---------- */
+.join { position: relative; z-index: 2; width: 100%; max-width: 360px; margin: clamp(30px, 5vh, 48px) auto 0; text-align: left; opacity: 0; animation: tag-rise .7s ease 1.7s forwards; }
+.join-step { display: flex; flex-direction: column; gap: 12px; padding: 22px 20px; border: 1px solid rgba(239, 233, 225, .16); background: rgba(16, 15, 13, .72); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.join-kicker { margin: 0 0 -6px; font-size: 10px; letter-spacing: .3em; text-transform: uppercase; color: var(--red); }
+.join-when { margin: -4px 0 0; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--plaster); }
+.join-h { margin: 0; font-size: 20px; font-weight: 500; letter-spacing: .01em; color: var(--white); outline: none; }
+.join-p { margin: 0; font-size: 14px; line-height: 1.55; font-weight: 300; color: #CFC8BE; }
+.join-label { margin-top: 4px; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--stone); }
+.join-label span { letter-spacing: 0; text-transform: none; }
+.join-input { width: 100%; padding: 13px 14px; border: 1px solid rgba(239, 233, 225, .28); border-radius: 0; background: rgba(0, 0, 0, .35); color: var(--white); font-size: 17px; color-scheme: dark; }
+.join-input:focus { outline: none; border-color: var(--plaster); }
+/* iOS draws date inputs at their own minimum width, past the box, and collapses them when empty. */
+.join-input[type="date"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; min-height: 52px; text-align: left; }
+.join-input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+.join-privacy summary { cursor: pointer; font-size: 12px; color: var(--stone); text-decoration: underline; text-underline-offset: 3px; list-style: none; }
+.join-privacy summary::-webkit-details-marker { display: none; }
+.join-privacy .join-small { margin-top: 8px; }
+.join-code { font-size: 26px; letter-spacing: .5em; text-align: center; padding-left: calc(14px + .5em); }
+.join-btn { margin-top: 6px; width: 100%; padding: 15px; border: 0; border-radius: 0; background: var(--white); color: var(--black); font-size: 13px; font-weight: 500; letter-spacing: .16em; text-transform: uppercase; cursor: pointer; }
+.join-btn:disabled { opacity: .45; cursor: default; }
+.join-btn:focus-visible, .join-link:focus-visible, .join-check input:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+.join-row { display: flex; justify-content: space-between; gap: 10px; }
+.join-link { align-self: flex-start; padding: 4px 0; border: 0; background: none; color: var(--stone); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.join-link:disabled { opacity: .5; cursor: default; text-decoration: none; }
+.join-check { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.5; font-weight: 300; color: #CFC8BE; cursor: pointer; }
+.join-check input { flex: none; width: 18px; height: 18px; margin-top: 2px; accent-color: var(--red); }
+.join-check b { color: var(--white); font-weight: 500; }
+.join-small { margin: 0; font-size: 11.5px; line-height: 1.55; color: #8C8379; }
+.join-number { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: .12em; color: var(--white); }
+.join-error { margin: 12px 0 0; padding: 10px 12px; font-size: 13px; line-height: 1.5; color: var(--white); background: rgba(246, 5, 4, .18); border-left: 2px solid var(--red); }
+
+/* The compact poster above the form: logo, presents, LAUNCH ARC on one line and the date, all smaller. */
+.tag-compact .tag-center { padding: 12px 0; }
+.tag-compact .tag-logo { width: clamp(190px, 54vw, 290px); }
+.tag-compact .tag-presents { margin: 10px 0 16px; font-size: 9.5px; }
+.tag-compact .tag-title { font-size: clamp(24px, 7.2vw, 52px); line-height: 1.1; }
+.tag-compact .tag-title .glitch { white-space: nowrap; }
+.tag-compact .tag-date { font-size: clamp(15px, 4vw, 24px); margin-top: 8px; }
+.tag-compact .join { margin-top: 24px; }

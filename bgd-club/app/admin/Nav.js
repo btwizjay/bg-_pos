@@ -1,0 +1,39 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+
+// The sidebar keeps only what the counter uses every day. Set-up and review pages (tiers, team, QR code,
+// activity) live under Settings as tabs (see SettingsTabs.js); My account is the name in the footer.
+const SETTINGS_PAGES = ['/admin/settings', '/admin/tiers', '/admin/users', '/admin/qr', '/admin/activity'];
+
+export default function Nav({ owner }) {
+  const path = usePathname();
+  const items = [
+    ['/register', 'Register a member'],
+    ['/visit', 'Returning member'],
+    ['/admin', 'Dashboard'],
+    ['/admin/members', 'Members'],
+    // Everyone: staff run the guest list at the door. Creating events and sending invitations is owner only.
+    ['/admin/events', 'Events'],
+  ];
+  const ownerItems = [
+    ['/admin/broadcasts', 'Broadcasts'],
+    ['/admin/purchases', 'Purchases'],
+    ['/admin/settings', 'Settings'],
+  ];
+  const isOn = (href) => {
+    if (href === '/admin') return path === '/admin';
+    // The Counter is a member-by-member view, so it sits under Members.
+    if (href === '/admin/members') return path.startsWith('/admin/members') || path.startsWith('/admin/counter');
+    if (href === '/admin/settings') return SETTINGS_PAGES.some((p) => path.startsWith(p));
+    return path.startsWith(href);
+  };
+  return (
+    <>
+      {items.map(([href, label]) => <Link key={href} href={href} className={isOn(href) ? 'on' : ''}>{label}</Link>)}
+      {owner && <div className="sep" />}
+      {owner && ownerItems.map(([href, label]) => <Link key={href} href={href} className={isOn(href) ? 'on' : ''}>{label}</Link>)}
+    </>
+  );
+}

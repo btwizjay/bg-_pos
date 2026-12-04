@@ -1,0 +1,15 @@
+Windows Registry Editor Version 5.00
+
+; Branded Gallery Dept. signage screen: lets the signage page (/signage) play its video with sound by itself.
+; Double-click this file on the computer that runs the signage screen (as an administrator), accept the prompts,
+; then close and reopen the browser. Check it worked at edge://policy (or chrome://policy in Chrome):
+; AutoplayAllowlist should be listed with status OK.
+;
+; Without it the video still plays, but muted until someone clicks the screen once.
+; It applies only to the members console address below, nothing else.
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge\AutoplayAllowlist]
+"1"="https://brandedgallery.ascendit.dev"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\AutoplayAllowlist]
+"1"="https://brandedgallery.ascendit.dev"

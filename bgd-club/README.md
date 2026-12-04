@@ -1,0 +1,194 @@
+# Branded Gallery Dept. Members Console
+
+Version 1.0, September 2026. Built by Ascendit Media (Private) Limited.
+
+A standalone web application with two parts:
+
+1. **The QR code on the member tag** (`/join`). Every tag carries the same QR code. The cashier scans it with a signed-in phone or tablet and the registration flow opens (`/register`), full screen, in three steps: *01 The customer* (name and mobile, checked as it is typed so a returning customer is recognised at once), *02 A little more* (optional details), and *03 Over to the customer*, where the cashier turns the screen and the customer agrees and chooses WhatsApp updates themselves. The customer then sees their member card: member number, tier, founding status and benefits, which the cashier can also send to them on WhatsApp. Anyone who is not signed in, for example a customer scanning a tag or a printed Launch Arc invitation card (both open `/join`), can join on their own phone. See **Joining from the QR code** below. Staff not signed in can sign in at `/admin/login`.
+2. **The admin console** (`/admin`). The owner and shop staff sign in here to manage everything.
+
+## What the console does
+
+| Area | Who | What it does |
+|---|---|---|
+| Dashboard | Everyone | Member counts, founding members, sign-ups today and this week, WhatsApp opt-ins, members by tier, latest registrations, birthdays in the next 7 days with a WhatsApp button |
+| Returning member | Everyone | A full-screen visit flow, like registration (`/visit`): **01 Find the member** (scan their ticket QR code or type a mobile, member number or name; a scan moves straight on), **02 Record the bill** (the member at a glance, then purchase or refund, or "just checking in"), **03 All done** ("Good to see you", the updated card, a celebration when the bill takes them up a tier, Print ticket, Send on WhatsApp). The customer screen shows their card as soon as they are found, then the updated card |
+| Counter | Everyone | The till screen: find a member by mobile or member number, see their tier and benefits, record a purchase or refund, then move to the next customer. If no one is found, register them with the number already filled in |
+| Members | Everyone | Search by name, mobile, email or member number; filter by tier, founding status, WhatsApp opt-in and upcoming birthday (7 or 30 days) |
+| Register a member | Everyone | The three-step counter flow at `/register`, ending with the member card. Scanning a tag opens it directly |
+| Member page | Everyone | Edit details and notes, record purchases and refunds (tiers update automatically), full purchase history by page, WhatsApp button, see benefits and distance to the next tier. Staff can correct entries they recorded that day |
+| Send an SMS | Everyone | On the member page: type a message and send it to the member's mobile through Text.lk, with a live count of SMS credits. The latest SMS to that member (birthday and manual) are listed under it, and every one is logged in Activity with who sent it |
+| Member ticket | Everyone | **Print ticket** (under the member card, at the Counter and on the member page) prints an 80 mm receipt on the counter printer: member number, tier, joined date, masked mobile, tier benefits, distance to the next tier and a QR code of the member number. Scanning that QR code with the Zebra scanner into the Counter search opens the member |
+| Member page | Owner | Fix a member at a tier, set or remove founding status, remove purchases, delete a member permanently |
+| QR code | Everyone | View and download the QR code as SVG for the printer, or PNG |
+| Tiers | Owner | Rename tiers, change spend thresholds and benefits, add or delete tiers |
+| Settings | Owner | Set the founding member window and founding tier, edit the wording shown when someone who is not signed in scans a tag, and switch on and word the birthday SMS |
+| Welcome SMS | Automatic | As soon as a member finishes registering, they get an SMS through Text.lk ("Welcome to Branded Gallery Dept., …", how to earn points by giving the cashier their mobile number, and "See you at Launch Arc."). Once per member. Wording and on/off in Settings |
+| Birthday SMS | Automatic | At 9:00 Sri Lanka time, every member whose birthday is today gets an SMS through Text.lk (see below). The dashboard shows whether each one was sent |
+| Team | Owner | Add staff or owners, change access, deactivate accounts, reset passwords |
+| Purchases | Owner | Review every purchase and refund by date, team member and type, with totals. Entries above an amount set in Settings are marked Large |
+| Activity | Owner | A log of every action in the console, searchable and filterable by person and action |
+| Broadcasts | Owner | Send an SMS about a drop or an event to members who agreed to SMS updates (see below) |
+| Events | Owner creates and sends; everyone runs the door | Personal invitations by SMS: each member gets their own link to an invitation with their name on it, answers there and gets an entry pass. Guest list with opens, answers and check-in at the door (see below) |
+| Export | Owner | Download members as a CSV file for Excel: everyone, or only those matching the Members page filters |
+| My account | Everyone | Change your own password |
+
+## How membership works
+
+- **Member numbers** run in order: BGD-0001, BGD-0002 and so on.
+- **Mobile numbers are the unique key.** One membership per number. Sri Lankan numbers are accepted in any common format (077 123 4567, +94 77 123 4567, 94771234567). Overseas numbers must start with +.
+- **Founding members.** Anyone who registers between the founding window dates (set in Settings, Sri Lanka time, both days included) becomes a founding member. They start at the founding tier and never drop below it.
+- **Tiers.** A member sits in the highest tier whose threshold their recorded spend has reached. Spend is every purchase since they joined, less refunds, and never resets by date. A member only moves down when their spend falls (a refund, or a purchase corrected or removed) or a threshold is raised. The owner can fix a member at any tier, which stops automatic changes for that member.
+- **Corrections.** Owners can correct or remove any purchase. Staff can correct purchases they recorded themselves, on the same day. A refund cannot be more than the member has spent.
+- **Default tiers**, all editable: Launch (from Rs 0), Orbit (Rs 150,000), Deviation (Rs 400,000), Discovery (Rs 1,000,000). Orbit is the default founding tier.
+
+## Setting it up
+
+You need Node.js 20 or newer and a PostgreSQL database.
+
+```bash
+npm install
+cp .env.example .env        # then fill in the four values
+npm run db:migrate          # creates the tables and default tiers; safe to run again
+npm run db:create-owner -- "Your Name" you@example.com "a-strong-password"
+npm run build
+npm start                   # runs on port 3000
+```
+
+Then open `/admin`, sign in, and in **Settings** set the founding window dates.
+
+### Environment variables
+
+| Name | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string |
+| `DATABASE_SSL` | `true` for hosted databases (Supabase, Neon, Azure) |
+| `AUTH_SECRET` | At least 32 random characters. Generate with `openssl rand -base64 48`. Changing it signs everyone out |
+| `SITE_URL` | The live address, for example `https://members.brandedgallery.lk`. **The QR code points to `SITE_URL/join`**, so set this before printing |
+| `TEXTLK_API_KEY` | Optional. The API token from the Text.lk dashboard, for the birthday SMS |
+| `TEXTLK_SENDER_ID` | Optional. The sender ID Text.lk approved, exactly as it shows there |
+| `CRON_SECRET` | Optional. At least 16 random characters (`openssl rand -hex 24`). Protects the daily birthday job |
+
+## Points
+
+Members earn points on every purchase and spend them at the counter, in the spirit of Keells Nexus: the mobile number is the card.
+
+- **Earning.** Each full Rs 100 of a bill earns the points set for the member's tier on the Tiers page. The defaults are Launch 1, Orbit 2, Deviation 3 and Discovery 5, so a Rs 10,000 bill earns 100 to 500 points. The tier the member was in before the bill sets the rate.
+- **Value.** 1 point = Rs 1 at the counter. Points can be used once the balance reaches the minimum in Settings (500 by default).
+- **Refunds and corrections.** A refund takes points back at the rate the member has earned them on average, and never more than their purchases have earned. Correcting a bill works its points out again; removing it removes them. Purchases recorded before points started earn nothing.
+- **Spending.** On the Counter, the member page or the Returning member screen, the cashier enters the points to use and presses **Send code to member**. The member reads out the 6-digit code from the SMS (10 minutes, 5 tries, at most 3 codes in 10 minutes). The console approves the discount; the cashier takes it off the bill in SmartPOS (the console is not connected to it) and then records the amount the member paid.
+- **SMS after each purchase.** "Thank you for shopping at Branded Gallery Dept., Amaya! You earned 104 points. Your balance is 104 points." Wording and on/off in Settings. Bills under Rs 100 send nothing. `{points}` also works in the birthday and welcome SMS.
+- **Expiry.** Points expire after the months set in Settings (12 by default) with no purchase and no points spent. 0 means never. A daily job at `/api/cron/points` does this (02:00 Sri Lanka time on Vercel; elsewhere call it like the birthday job).
+- **By hand.** The owner can add or take away points on a member's page, with a reason. Every change is in the member's points history and in Activity.
+
+## Broadcasts
+
+**Broadcasts** (owner only, in the sidebar) sends one SMS about a drop or an event to every member who agreed to SMS updates ("Send me Transmissions by SMS" at registration, or the tick box on their page), optionally only one tier or only founding members. Overseas numbers are left out.
+
+- `{first_name}` and `{points}` are filled in for each member. The page shows a preview, the SMS credits and the cost before anything is sent, and the owner types the number of recipients to confirm.
+- Sending happens batch by batch while the broadcast's page is open. Closing the page pauses it; opening it again carries on. Nobody is texted twice, even with the page open twice. Sending pauses from 21:00 to 08:00 and carries on in the morning.
+- **Stop the broadcast** ends it; anything not yet sent is marked as not sent. Each broadcast lists the members it failed for, with the reason.
+- Keep a way to stop in the message, for example "To stop these SMS, tell our cashier.", and untick the member's SMS updates box when they ask.
+
+## Event invitations (Launch Arc)
+
+Every invited member gets an SMS with **their own link** (`SITE_URL/i/<code>`). It opens a personal invitation: a kraft envelope addressed to them, sealed with a wax B mark. Pressing the seal splits it along the B's diagonal cut and the card slides out with their name, the event, the date, their tier and points. They answer **I will be there** or **I cannot make it**. Saying yes shows their **entry pass**, a QR code of their member number. The invitation also has Add to calendar, Directions and a one-tap **Stop SMS updates**.
+
+1. Run `npm run db:migrate` once (it adds the events and invitations tables).
+2. **Events** (sidebar) → **New event**. The form starts with Launch Arc, 5 December, 10:30. Then press **Preview the invitation** to see it as a sample member does.
+3. **Send invitations by SMS** opens Broadcasts with the event chosen. Narrow it by tier or founding if you like, check the preview and cost, type the number and send. `{link}` in the message becomes each member's link. The default message is one SMS:
+   *"Amaya, you are invited to Launch Arc. Sat 5 Dec, 10:30 onwards. Your personal invitation: https://…/i/Ab3dE6fG"*
+4. Send it again later: members already sent this invitation are left out, so it reaches only new members and anyone it failed for.
+
+Invitations follow the same rules as broadcasts: only members who agreed to SMS updates, Sri Lankan mobiles, no sending from 21:00 to 08:00. To invite someone else (for example a member who did not opt in but asked to come), use **Add a guest** on the event page. Then copy their link from the guest list and send it on WhatsApp or from their member page.
+
+**The event page** shows SMS sent, opened, coming, not coming and arrived, plus the guest list. **At the door**, any signed-in staff can search the guest list by name, mobile or member number, or scan the entry pass with the Zebra scanner into the search box, then tap **Arrived**. Opens by the team or by link previews are not counted. Editing the event changes every invitation already sent, because the details are read live.
+
+## Joining from the QR code
+
+The printed Launch Arc invitation cards and the member tags both open `/join`. Signed-in staff go straight to the counter registration. A customer sees the Launch Arc poster with **Join the members club**:
+
+1. They type their mobile. **Already a member**: "You are already registered." They can press **Open my Launch Arc invitation**, get a code by SMS, and their personal invitation opens. **Not a member**: a 6-digit code is sent by SMS.
+2. They type the code, then their name, birthday if they like, **I agree to join** and, if they want, **Send me Transmissions by SMS**.
+3. They become a member (founding if inside the founding window), marked as joined from the QR code in Activity. Their personal invitation to the next event opens at once, sealed envelope and all. The welcome SMS carries their invitation link, so it is two SMS credits instead of one.
+
+Without an upcoming event they see their member number instead. Overseas numbers are asked to see the cashier, because codes go only to Sri Lankan mobiles. Each code costs one SMS credit.
+
+## Birthday SMS
+
+Every member with a birthday on file and a Sri Lankan mobile gets one SMS on their birthday, at 9:00 Sri Lanka time, sent through [Text.lk](https://text.lk). Members born on 29 February get theirs on 28 February in other years. Overseas numbers are skipped. Each member is texted at most once a year, even if the job runs twice.
+
+To switch it on:
+
+1. Once Text.lk approves the sender ID, add `TEXTLK_API_KEY`, `TEXTLK_SENDER_ID` and `CRON_SECRET` to the app's environment, and run `npm run db:migrate` (the Docker image does this by itself).
+2. In **Settings**, tick **Send birthday SMS**, check the wording and save. Use **Send a test SMS** to see it on your own phone.
+3. Make sure something calls the daily job:
+   - **Vercel:** `vercel.json` already schedules it at 03:30 UTC (9:00 in Sri Lanka). Vercel sends `CRON_SECRET` by itself. On the Hobby plan it may run any time within that hour.
+   - **Azure or a VPS:** have n8n (or cron) call `GET https://<SITE_URL>/api/cron/birthdays` daily at 9:00 Sri Lanka time with the header `Authorization: Bearer <CRON_SECRET>`.
+
+If the job missed a day or Text.lk refused a message, the owner can press **Send today's birthday SMS now** in Settings. Every run is listed in **Activity**. When Text.lk does not answer at all, the message is marked *not confirmed* and is not sent again, because it may already have gone out: check the Text.lk dashboard.
+
+Keep the message a greeting. Members who did not opt in to updates have not agreed to offers, so a discount or promotion in this SMS would need their consent under the Personal Data Protection Act. Plain English up to 160 characters is one SMS; Sinhala, Tamil or emoji cut that to 70, so the same greeting costs two or three times as much.
+
+## Customer screen (the POS display that faces the customer)
+
+When no transaction is going on, the customer-facing display rests on the Launch Arc screen. SmartPOS uses the same display for bill totals, so the cashier turns the customer screen off for a bill and on again afterwards, with the switch that sits in the console sidebar, the registration sidebar and the bar under the member card.
+
+During a registration it comes up by itself at step 3 (even if it was off) with the agreement, then shows the member card for 15 seconds, then rests on Launch Arc again. The cashier's typing and the console never appear on it.
+
+One-time setup on the POS computer:
+
+1. Double-click `scripts/pos-customer-screen.reg` (as an administrator) and accept the prompts. Close and reopen Edge. At `edge://policy` the three settings should show as OK. They let the console, and only the console, open its window on the second display and go full screen by itself.
+2. In Edge, sign in to the console and press **Set up customer screen** in the sidebar. Allow Edge to manage windows on all displays if asked. Launch Arc opens full screen on the customer display with a short "set up" note.
+
+Every day: **Turn off** before a bill (SmartPOS totals show), **Turn on** after it (Launch Arc shows). Registrations take care of themselves.
+
+Without the Edge settings the window still opens on the customer display but keeps its title bar; pressing **Enter** while it is selected makes it full screen.
+
+The customer display at the shop is not a touch screen, so the customer reads the agreement there and tells the cashier, who ticks for them; it is recorded as confirmed by the cashier after the customer read it on the customer display. On a touch screen the customer can tap and confirm themselves. Without a customer screen, step 3 falls back to turning the cashier's screen round.
+
+All windows must be in the same browser on the same computer: they talk to each other directly, without the server.
+
+## Hosting options
+
+- **Azure Container Apps**, the same as the Ascendit CRM: build the included `Dockerfile`. It runs the database setup and then starts the app.
+- **Vercel** with a Supabase or Neon database: import the repository, add the environment variables, and run `npm run db:migrate` and `db:create-owner` once from your machine against the live database.
+- **Any VPS** (for example Hostinger): install Node.js and PostgreSQL, follow the setup steps above, and keep it running with `pm2 start "npm start" --name bgd-members` behind Nginx with HTTPS.
+
+Point your domain (or a subdomain such as `members.`) at the host, and make sure HTTPS is on. Sign-in cookies are secure-only in production.
+
+## Before launch checklist
+
+- [ ] `SITE_URL` set to the live domain, and the QR page in the console shows the right link
+- [ ] QR downloaded as **SVG (standard)** and sent to the printer. Test the printed tag with at least five different phones. The inverted (white on black) version is less reliable on some phones and failed a standard decoder in testing.
+- [ ] Founding window dates set in Settings
+- [ ] Each cashier signed in on the counter phone or tablet, and a test scan opens the registration form. Sessions last 12 hours, so cashiers sign in again at the start of each day
+- [ ] Privacy wording reviewed against Sri Lanka's Personal Data Protection Act
+- [ ] Staff accounts created, and the test owner removed or its password changed
+- [ ] Database backups switched on at the database provider
+
+## Security notes
+
+- Passwords are hashed with bcrypt. Sessions last 12 hours.
+- Staff cannot see Settings, Tiers, Team, Activity or Export, and cannot delete anything.
+- There must always be at least one active owner. Owners cannot remove their own owner access.
+- Customers can join by themselves only after proving the mobile is theirs with an SMS code (6 digits, 10 minutes, 5 tries, at most 3 codes per number in 10 minutes and 6 a day, 8 per connection an hour). Seeing whether a number is a member shows only yes or no. A member's name and invitation need the code. The sign-in form allows 10 attempts per 15 minutes per connection.
+- CSV exports protect against spreadsheet formula injection.
+- The console is marked noindex so search engines do not list it.
+
+## Built for later
+
+The database already stores purchases, tiers, consent and WhatsApp opt-in, so a member-facing portal (members signing in to see their own tier and benefits) can be added on top without changing the data.
+
+## Project structure
+
+```
+app/join/            where the tag QR code lands: sends signed-in staff to registration, shows everyone else a short note (public)
+app/register/        the full-screen counter registration flow and the welcome member card (staff only)
+app/admin/           the console: dashboard, members, tiers, settings, QR, team, activity, account
+app/api/cron/        the daily jobs (birthday SMS, points expiry), called by a scheduler
+lib/                 database, sessions, tier rules, points, phone formatting, QR generation, Text.lk SMS, birthday and welcome SMS
+db/schema.sql        database tables
+scripts/             database setup and owner account creation
+public/brand/        logo files
+```

@@ -1,0 +1,198 @@
+-- Branded Gallery Dept. members console: database schema (PostgreSQL)
+CREATE TABLE IF NOT EXISTS users (
+  id            SERIAL PRIMARY KEY,
+  name          TEXT NOT NULL,
+  email         TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'STAFF' CHECK (role IN ('OWNER','STAFF')),
+  active        BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS tiers (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,
+  min_spend  BIGINT NOT NULL DEFAULT 0 CHECK (min_spend >= 0),
+  sort_order INT NOT NULL DEFAULT 0,
+  benefits   TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS members (
+  id               SERIAL PRIMARY KEY,
+  full_name        TEXT NOT NULL,
+  phone            TEXT NOT NULL UNIQUE,
+  email            TEXT,
+  birthday         DATE,
+  city             TEXT,
+  founding         BOOLEAN NOT NULL DEFAULT FALSE,
+  source           TEXT NOT NULL DEFAULT 'QR' CHECK (source IN ('QR','STAFF')),
+  tier_id          INT REFERENCES tiers(id) ON DELETE SET NULL,
+  tier_locked      BOOLEAN NOT NULL DEFAULT FALSE,
+  total_spend      BIGINT NOT NULL DEFAULT 0,
+  consent_at       TIMESTAMPTZ NOT NULL,
+  marketing_opt_in BOOLEAN NOT NULL DEFAULT FALSE,
+  notes            TEXT NOT NULL DEFAULT '',
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS members_created_idx ON members (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS purchases (
+  id         SERIAL PRIMARY KEY,
+  member_id  INT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  amount     BIGINT NOT NULL CHECK (amount > 0),
+  note       TEXT NOT NULL DEFAULT '',
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS purchases_member_idx ON purchases (member_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS purchases_created_idx ON purchases (created_at DESC);
+-- Refunds are stored as negative amounts, so any non-zero amount is allowed.
+ALTER TABLE purchases DROP CONSTRAINT IF EXISTS purchases_amount_check;
+ALTER TABLE purchases DROP CONSTRAINT IF EXISTS purchases_amount_nonzero;
+ALTER TABLE purchases ADD CONSTRAINT purchases_amount_nonzero CHECK (amount <> 0);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS activity_log (
+  id         SERIAL PRIMARY KEY,
+  user_id    INT REFERENCES users(id) ON DELETE SET NULL,
+  action     TEXT NOT NULL,
+  detail     TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS activity_created_idx ON activity_log (created_at DESC);
+
+-- SMS to members: the automatic birthday SMS, and ones the team sends from a member's page.
+CREATE TABLE IF NOT EXISTS messages (
+  id           SERIAL PRIMARY KEY,
+  member_id    INT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL,
+  channel      TEXT NOT NULL DEFAULT 'SMS' CHECK (channel IN ('SMS')),
+  for_date     DATE NOT NULL,
+  phone        TEXT NOT NULL,
+  body         TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','SENT','FAILED')),
+  provider_ref TEXT,
+  error        TEXT NOT NULL DEFAULT '',
+  sent_by      INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS sent_by INT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_kind_check;
+ALTER TABLE messages ADD CONSTRAINT messages_kind_check CHECK (kind IN ('BIRTHDAY','MANUAL','WELCOME','POINTS','CODE','BROADCAST'));
+-- A birthday SMS goes once per member per date, so a second run never texts anyone twice, and the welcome
+-- SMS once per member. Manual SMS have no such limit.
+ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_member_id_kind_for_date_key;
+CREATE UNIQUE INDEX IF NOT EXISTS messages_birthday_once_idx ON messages (member_id, for_date) WHERE kind = 'BIRTHDAY';
+CREATE UNIQUE INDEX IF NOT EXISTS messages_welcome_once_idx ON messages (member_id) WHERE kind = 'WELCOME';
+CREATE INDEX IF NOT EXISTS messages_for_date_idx ON messages (for_date DESC);
+CREATE INDEX IF NOT EXISTS messages_member_idx ON messages (member_id, created_at DESC);
+
+-- Points. Members earn points on every purchase, at their tier's rate per full Rs 100, and spend them at the
+-- counter (1 point = Rs 1). Every change is one row in points_ledger; members.points_balance is their sum.
+ALTER TABLE tiers ADD COLUMN IF NOT EXISTS points_per_100 INT NOT NULL DEFAULT 1 CHECK (points_per_100 >= 0);
+ALTER TABLE members ADD COLUMN IF NOT EXISTS points_balance INT NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS points_ledger (
+  id          SERIAL PRIMARY KEY,
+  member_id   INT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  -- The purchase or refund that earned or returned these points. Removing the purchase removes them too.
+  purchase_id INT REFERENCES purchases(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL CHECK (kind IN ('EARN','REFUND','REDEEM','ADJUST','EXPIRE')),
+  points      INT NOT NULL,
+  -- Points per Rs 100 used for an EARN or REFUND, so a corrected bill is worked out the same way again.
+  rate        NUMERIC(10,4),
+  note        TEXT NOT NULL DEFAULT '',
+  created_by  INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS points_member_idx ON points_ledger (member_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS points_purchase_once_idx ON points_ledger (purchase_id) WHERE purchase_id IS NOT NULL;
+
+-- One-time codes sent by SMS when a member spends points, so no one can spend them by knowing a mobile number.
+CREATE TABLE IF NOT EXISTS points_codes (
+  id         SERIAL PRIMARY KEY,
+  member_id  INT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  points     INT NOT NULL CHECK (points > 0),
+  code_hash  TEXT NOT NULL,
+  attempts   INT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at    TIMESTAMPTZ,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS points_codes_member_idx ON points_codes (member_id, created_at DESC);
+
+-- Broadcasts: one SMS to every opted-in member who matches the chosen filters, for drops and events.
+-- Each recipient is a row in messages (kind BROADCAST, status QUEUED until it is sent), so a broadcast that is
+-- interrupted carries on where it stopped and nobody gets it twice.
+CREATE TABLE IF NOT EXISTS broadcasts (
+  id          SERIAL PRIMARY KEY,
+  body        TEXT NOT NULL,
+  audience    TEXT NOT NULL DEFAULT '',
+  recipients  INT NOT NULL DEFAULT 0,
+  status      TEXT NOT NULL DEFAULT 'SENDING' CHECK (status IN ('SENDING','DONE','STOPPED')),
+  created_by  INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS broadcasts_created_idx ON broadcasts (created_at DESC);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS broadcast_id INT REFERENCES broadcasts(id) ON DELETE CASCADE;
+ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_status_check;
+ALTER TABLE messages ADD CONSTRAINT messages_status_check CHECK (status IN ('QUEUED','PENDING','SENT','FAILED'));
+CREATE UNIQUE INDEX IF NOT EXISTS messages_broadcast_once_idx ON messages (broadcast_id, member_id) WHERE broadcast_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_broadcast_queue_idx ON messages (broadcast_id, status) WHERE broadcast_id IS NOT NULL;
+
+-- Events and personal invitations. An event (Launch Arc) is sent by SMS as a broadcast with the event attached:
+-- every recipient gets their own invitation row and token, and the SMS carries their personal link
+-- (SITE_URL/i/<token>). The link opens their invitation, where they answer and get their entry pass.
+CREATE TABLE IF NOT EXISTS events (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  starts_at  TIMESTAMPTZ NOT NULL,
+  venue      TEXT NOT NULL DEFAULT '',
+  tagline    TEXT NOT NULL DEFAULT '',
+  details    TEXT NOT NULL DEFAULT '',
+  map_url    TEXT NOT NULL DEFAULT '',
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS events_starts_idx ON events (starts_at DESC);
+
+CREATE TABLE IF NOT EXISTS invitations (
+  id             SERIAL PRIMARY KEY,
+  event_id       INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  member_id      INT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  token          TEXT NOT NULL UNIQUE,
+  sent_at        TIMESTAMPTZ,
+  opened_at      TIMESTAMPTZ,
+  last_opened_at TIMESTAMPTZ,
+  open_count     INT NOT NULL DEFAULT 0,
+  rsvp           TEXT CHECK (rsvp IN ('YES','NO')),
+  rsvp_at        TIMESTAMPTZ,
+  checked_in_at  TIMESTAMPTZ,
+  checked_in_by  INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (event_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS invitations_event_idx ON invitations (event_id, created_at DESC);
+ALTER TABLE broadcasts ADD COLUMN IF NOT EXISTS event_id INT REFERENCES events(id) ON DELETE SET NULL;
+
+-- Customers join by themselves from the QR code on the Launch Arc invitation cards (/join). A 6-digit code by
+-- SMS proves the mobile is theirs before they join, or before an existing member sees their invitation.
+CREATE TABLE IF NOT EXISTS phone_codes (
+  id         SERIAL PRIMARY KEY,
+  phone      TEXT NOT NULL,
+  code_hash  TEXT NOT NULL,
+  attempts   INT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at    TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS phone_codes_phone_idx ON phone_codes (phone, created_at DESC);

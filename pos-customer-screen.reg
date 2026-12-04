@@ -1,0 +1,20 @@
+Windows Registry Editor Version 5.00
+
+; Branded Gallery Dept. members console: Microsoft Edge settings for the POS customer screen.
+; Double-click this file on the POS computer (as an administrator), accept the prompts, then close and reopen Edge.
+; Check it worked at edge://policy in Edge: the three settings below should be listed with status OK.
+;
+; - Pop-ups: the registration screen may open the customer screen window.
+; - Window management: that window may be placed on the customer-facing display.
+; - Automatic full screen: that window may go full screen by itself, with no click or key press.
+;
+; They apply only to the members console address below, nothing else.
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge\PopupsAllowedForUrls]
+"1"="https://brandedgallery.ascendit.dev"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge\WindowManagementAllowedForUrls]
+"1"="https://brandedgallery.ascendit.dev"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge\AutomaticFullscreenAllowedForUrls]
+"1"="https://brandedgallery.ascendit.dev"

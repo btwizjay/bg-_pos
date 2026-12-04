@@ -1,0 +1,22 @@
+{
+  "name": "bgd-club",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "db:migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
+    "db:create-owner": "node --env-file-if-exists=.env scripts/create-owner.mjs"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "jose": "^5.9.6",
+    "next": "15.5.26",
+    "ogl": "^1.0.11",
+    "pg": "^8.13.1",
+    "qrcode": "^1.5.4",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  }
+}

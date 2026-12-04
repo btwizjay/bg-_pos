@@ -1,0 +1,13 @@
+# dependencies and build output
+node_modules/
+.next/
+.vercel/
+*.log
+
+# secrets (keep the example)
+.env
+.env.*
+!.env.example
+
+# duplicate of bgd-club/public/signage/video.mp4
+/IMG_4661.MP4
