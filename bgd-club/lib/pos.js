@@ -210,7 +210,9 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
     if (qty <= 0) continue;
     if (l.variantId) {
       const variantId = Number(l.variantId);
-      if (Number.isInteger(variantId)) lines.push({ variantId, qty, discount });
+      // The cashier's price is used only for a catalogue item with no selling price yet (checked below).
+      const typed = l.price === undefined || l.price === null || l.price === '' ? null : Math.round(Number(l.price));
+      if (Number.isInteger(variantId)) lines.push({ variantId, qty, discount, typed: Number.isFinite(typed) ? typed : null });
       continue;
     }
     const sku = cleanSku(l.sku);
@@ -241,6 +243,11 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
       const v = byId.get(l.variantId);
       if (!v) throw new PosRefused('An item on the bill no longer exists. Remove it and scan it again.');
       if (!v.active || !v.product_active) throw new PosRefused(`${variantLabel(v)} is no longer on sale.`);
+      // Imported without a selling price (for example from a supplier invoice): the price comes from the tag.
+      if (variantPrice(v) === 0) {
+        if (!l.typed || l.typed <= 0 || l.typed > 100000000) throw new PosRefused(`${variantLabel(v)} has no selling price yet. Enter the price from the tag.`);
+        l.unitPrice = l.typed;
+      }
     }
     if (!ps.allowNegativeStock) {
       for (const id of ids) {
@@ -251,7 +258,7 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
     }
 
     const bill = priceBill(
-      lines.map((l) => (l.open ? l : { ...l, unitPrice: variantPrice(byId.get(l.variantId)) })),
+      lines.map((l) => (l.open || l.unitPrice ? l : { ...l, unitPrice: variantPrice(byId.get(l.variantId)) })),
       cart.billDiscount && { type: cart.billDiscount.type === 'pct' ? 'pct' : 'rs', value: Number(cart.billDiscount.value) || 0 },
       ps.vatPct
     );

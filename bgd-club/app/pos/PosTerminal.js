@@ -114,12 +114,20 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
     if (!screenOn && customerScreenEnabled()) openCustomerScreen();
   }
 
-  function addVariant(v, qty = 1) {
+  function addVariant(v, qty = 1, typedPrice = null) {
+    if (typedPrice !== null) {
+      wakeScreen();
+      setCart((c) => ({ ...c, lines: [...c.lines, { key: newKey(), variantId: v.id, label: v.label, sku: v.sku, price: typedPrice, typedPrice: true, stock: v.stock, qty, discount: null }] }));
+      setResults(null);
+      flash(null);
+      focusScan();
+      return;
+    }
     wakeScreen();
     setCart((c) => {
       const last = c.lines[c.lines.length - 1];
       // Scanning the same item again counts it again on the same line.
-      if (last && last.variantId === v.id && !last.discount) {
+      if (last && last.variantId === v.id && !last.discount && !last.typedPrice) {
         return { ...c, lines: c.lines.map((l) => (l.key === last.key ? { ...l, qty: Math.min(l.qty + qty, 999) } : l)) };
       }
       return { ...c, lines: [...c.lines, { key: newKey(), variantId: v.id, label: v.label, sku: v.sku, price: v.price, stock: v.stock, qty, discount: null }] };
@@ -159,7 +167,9 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
     try {
       const r = await tillSearch(text);
       setScan('');
-      if (r.exact) addVariant(r.exact, qty);
+      // A catalogue item without a selling price yet asks for the price from the tag, like an unknown SKU.
+      if (r.exact && r.exact.price === 0) setResults({ unpriced: r.exact, qty, text });
+      else if (r.exact) addVariant(r.exact, qty);
       else if (r.member) setMember(r.member);
       else {
         setResults({ ...r, qty, text });
@@ -231,7 +241,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
     const receipt = autoPrint ? window.open('about:blank', 'bgd-receipt', 'popup,width=420,height=760') : null;
     try {
       const r = await tillComplete({
-        lines: cart.lines.map((l) => (l.open ? { sku: l.sku, price: l.price, name: l.name, qty: l.qty, discount: l.discount } : { variantId: l.variantId, qty: l.qty, discount: l.discount })),
+        lines: cart.lines.map((l) => (l.open ? { sku: l.sku, price: l.price, name: l.name, qty: l.qty, discount: l.discount } : { variantId: l.variantId, qty: l.qty, discount: l.discount, price: l.typedPrice ? l.price : undefined })),
         billDiscount: cart.billDiscount,
         memberId: cart.member?.id || null,
         pointsCodeId: cart.points?.verified ? cart.points.codeId : null,
@@ -349,6 +359,11 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
                   ))}
                 </ul>
               </>
+            )}
+            {results.unpriced && (
+              <OpenSkuForm key={`u-${results.unpriced.id}`} sku={results.unpriced.sku} qty={results.qty} first
+                title={`${results.unpriced.label} has no selling price yet. Enter it from the tag`}
+                onAdd={({ price }) => addVariant(results.unpriced, results.qty, price)} hideName />
             )}
             {results.openSku && (
               <OpenSkuForm key={results.openSku} sku={results.openSku} qty={results.qty} first={!results.matches?.length && !results.members?.length} onAdd={addOpen} />
@@ -514,15 +529,15 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
 
 // Sell a code the catalogue does not know: the cashier enters the price from the tag, and a description if
 // they like. Shown first, with the price box ready, when a scan matches nothing.
-function OpenSkuForm({ sku, qty, first, onAdd }) {
+function OpenSkuForm({ sku, qty, first, onAdd, title, hideName }) {
   const [price, setPrice] = useState('');
   const [name, setName] = useState('');
   return (
     <form className={`pos-open-sku${first ? ' first' : ''}`} onSubmit={(e) => { e.preventDefault(); if (price.trim() !== '') onAdd({ sku, price: num(price), name: name.trim(), qty }); }}>
-      <p className="pos-results-head">{first ? `${sku} is not in the catalogue. Sell it by its SKU` : `Or sell ${sku} by its SKU`}{qty > 1 ? `, ${qty} of them` : ''}</p>
+      <p className="pos-results-head">{title || (first ? `${sku} is not in the catalogue. Sell it by its SKU` : `Or sell ${sku} by its SKU`)}{qty > 1 ? `, ${qty} of them` : ''}</p>
       <div className="pos-row">
         <label className="reg-field"><span>Price from the tag (Rs)</span><input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="numeric" placeholder="7,990" autoFocus={first} required /></label>
-        <label className="reg-field"><span>Description</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional, for example Linen shirt" maxLength={120} /></label>
+        {!hideName && <label className="reg-field"><span>Description</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional, for example Linen shirt" maxLength={120} /></label>}
         <button type="submit" className="btn" disabled={price.trim() === ''}>Add {sku}</button>
       </div>
     </form>
