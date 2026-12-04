@@ -4,6 +4,7 @@ import { q } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { rs, dateTime } from '@/lib/format';
 import { receiptNo } from '@/lib/pos-calc';
+import { grnNo } from '@/lib/grn';
 import { saveProduct, saveVariant, changeStock, deleteProduct } from '../actions';
 import Flash from '../../Flash';
 
@@ -139,9 +140,9 @@ export default async function Product({ params, searchParams }) {
                   <tr key={m.id}>
                     <td className="small">{dateTime(m.created_at)}</td>
                     <td className="num">{m.sku}</td>
-                    <td>{MOVE[m.kind]}{m.sale_id && <> · {owner ? <Link href={`/admin/sales/${m.sale_id}`}>{receiptNo({ id: m.sale_id, kind: m.sale_kind })}</Link> : receiptNo({ id: m.sale_id, kind: m.sale_kind })}</>}</td>
+                    <td>{MOVE[m.kind]}{m.grn_id && <> · {owner ? <Link href={`/admin/grn/${m.grn_id}`}>{grnNo(m.grn_id)}</Link> : grnNo(m.grn_id)}</>}{m.sale_id && <> · {owner ? <Link href={`/admin/sales/${m.sale_id}`}>{receiptNo({ id: m.sale_id, kind: m.sale_kind })}</Link> : receiptNo({ id: m.sale_id, kind: m.sale_kind })}</>}</td>
                     <td className="right num">{m.qty > 0 ? `+${m.qty}` : <span className="refund">{m.qty}</span>}</td>
-                    <td className="hide-sm small">{m.sale_id ? '' : m.note}</td>
+                    <td className="hide-sm small">{m.sale_id || m.grn_id ? '' : m.note}</td>
                     <td className="hide-sm small">{m.by_name || ''}</td>
                   </tr>
                 ))}

@@ -826,3 +826,29 @@ kbd { font-family: var(--font); font-size: 10px; border: 1px solid currentColor;
   .sku-report { font-size: 11px; }
   .sku-report th { color: #000; background: none; border-bottom: 1px solid #000; }
 }
+
+/* Goods received notes */
+.sr-default { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.grn-recv { width: 70px; padding: 6px 8px; border: 1px solid var(--limestone); border-radius: var(--radius); text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
+.grn-recv:focus { outline: 2px solid var(--black); outline-offset: -1px; }
+table.t.grn-lines tr.short td { background: #FDF0EF; }
+table.t.grn-lines tfoot td { border-top: 2px solid var(--black); background: var(--white); }
+.sup-edit { display: inline-block; text-align: left; }
+.sup-edit summary { list-style: none; }
+.sup-edit summary::-webkit-details-marker { display: none; }
+.sup-edit[open] form { position: absolute; right: 40px; z-index: 5; width: 320px; background: var(--white); border: 1px solid var(--limestone); padding: 16px; box-shadow: 0 12px 30px -12px rgba(0,0,0,.25); }
+/* The shortage claim: an A4 letter. */
+.claim { max-width: 820px; font-size: 14px; line-height: 1.55; }
+.claim-head { display: flex; justify-content: space-between; gap: 20px; border-bottom: 2px solid var(--black); padding-bottom: 14px; margin-bottom: 18px; }
+.claim-head h1 { font-size: 20px; margin: 0; }
+.claim-head p, .claim-meta p { margin: 2px 0 0; color: var(--muted); }
+.claim-meta { text-align: right; }
+.claim-meta b { color: var(--black); font-size: 16px; letter-spacing: .08em; text-transform: uppercase; }
+.claim-table { margin: 16px 0 28px; }
+.claim-table tfoot td { border-top: 2px solid var(--black); background: var(--white) !important; }
+.claim-sign { display: flex; gap: 40px; margin-top: 48px; color: var(--muted); }
+@media print {
+  .claim { max-width: none; font-size: 11pt; }
+  .claim-table th, .grn-lines th { color: #000; background: none; border-bottom: 1px solid #000; }
+  table.t.grn-lines tr.short td { background: none; font-weight: 700; }
+}

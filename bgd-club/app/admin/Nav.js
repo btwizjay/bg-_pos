@@ -24,6 +24,8 @@ export default function Nav({ owner }) {
   if (!owner) items.push(['/admin/sales/skus', 'SKU report']);
   const ownerItems = [
     ['/admin/sales', 'Sales'],
+    // Goods received notes and suppliers.
+    ['/admin/grn', 'Buying'],
     ['/admin/broadcasts', 'Broadcasts'],
     ['/admin/purchases', 'Purchases'],
     ['/admin/settings', 'Settings'],
@@ -33,6 +35,7 @@ export default function Nav({ owner }) {
     // The Counter is a member-by-member view, so it sits under Members.
     if (href === '/admin/members') return path.startsWith('/admin/members') || path.startsWith('/admin/counter');
     if (href === '/admin/settings') return SETTINGS_PAGES.some((p) => path.startsWith(p));
+    if (href === '/admin/grn') return path.startsWith('/admin/grn') || path.startsWith('/admin/suppliers');
     return path.startsWith(href);
   };
   return (

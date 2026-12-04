@@ -336,3 +336,70 @@ ALTER TABLE points_ledger ADD COLUMN IF NOT EXISTS sale_id INT REFERENCES sales(
 -- number of times on a bill or in a day.
 ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS open_sku BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS sale_items_sku_idx ON sale_items (upper(sku));
+
+-- ---------- Goods received notes (GRN) ----------
+-- Every delivery is recorded against its supplier invoice: what was invoiced and what actually arrived, line by
+-- line. Posting a GRN adds only what arrived to stock (stock_moves kind RECEIVE, linked to the GRN). What was
+-- invoiced but did not arrive is a shortage, valued at cost, to claim from the supplier as a credit note.
+CREATE TABLE IF NOT EXISTS suppliers (
+  id          SERIAL PRIMARY KEY,
+  name        TEXT NOT NULL UNIQUE,
+  phone       TEXT NOT NULL DEFAULT '',
+  email       TEXT NOT NULL DEFAULT '',
+  address     TEXT NOT NULL DEFAULT '',
+  credit_days INT NOT NULL DEFAULT 0 CHECK (credit_days >= 0),
+  notes       TEXT NOT NULL DEFAULT '',
+  active      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS grns (
+  id            SERIAL PRIMARY KEY,
+  supplier_id   INT NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+  invoice_no    TEXT NOT NULL,
+  invoice_date  DATE,
+  received_date DATE NOT NULL,
+  due_date      DATE,
+  status        TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','POSTED','VOID')),
+  note          TEXT NOT NULL DEFAULT '',
+  -- The shortage claim: OPEN once posted with a shortage, SETTLED when the supplier's credit note arrives.
+  claim_status  TEXT NOT NULL DEFAULT 'NONE' CHECK (claim_status IN ('NONE','OPEN','SETTLED')),
+  credit_note   TEXT NOT NULL DEFAULT '',
+  paid_at       DATE,
+  paid_note     TEXT NOT NULL DEFAULT '',
+  created_by    INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  posted_by     INT REFERENCES users(id) ON DELETE SET NULL,
+  posted_at     TIMESTAMPTZ,
+  voided_by     INT REFERENCES users(id) ON DELETE SET NULL,
+  voided_at     TIMESTAMPTZ,
+  void_reason   TEXT NOT NULL DEFAULT '',
+  UNIQUE (supplier_id, invoice_no)
+);
+CREATE INDEX IF NOT EXISTS grns_received_idx ON grns (received_date DESC, id DESC);
+
+-- One line of the supplier invoice. Before posting it carries the item's details as entered; posting matches it
+-- to a variant by SKU or barcode (or creates the product) and fills variant_id. Unit cost keeps the cents printed
+-- on the invoice (for example 2,799.30).
+CREATE TABLE IF NOT EXISTS grn_lines (
+  id            SERIAL PRIMARY KEY,
+  grn_id        INT NOT NULL REFERENCES grns(id) ON DELETE CASCADE,
+  variant_id    INT REFERENCES product_variants(id) ON DELETE SET NULL,
+  sku           TEXT NOT NULL,
+  barcode       TEXT NOT NULL DEFAULT '',
+  name          TEXT NOT NULL,
+  brand         TEXT NOT NULL DEFAULT '',
+  category      TEXT NOT NULL DEFAULT '',
+  size          TEXT NOT NULL DEFAULT '',
+  colour        TEXT NOT NULL DEFAULT '',
+  invoiced_qty  INT NOT NULL CHECK (invoiced_qty >= 0),
+  received_qty  INT NOT NULL CHECK (received_qty >= 0),
+  unit_cost     NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (unit_cost >= 0),
+  selling_price BIGINT CHECK (selling_price >= 0),
+  created_product BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE INDEX IF NOT EXISTS grn_lines_grn_idx ON grn_lines (grn_id, id);
+ALTER TABLE stock_moves ADD COLUMN IF NOT EXISTS grn_id INT REFERENCES grns(id) ON DELETE SET NULL;
+-- The total printed on the supplier invoice. Suppliers round line amounts their own way, so it can differ by a
+-- few cents from quantity x unit price; what is paid follows the printed total.
+ALTER TABLE grns ADD COLUMN IF NOT EXISTS invoice_total NUMERIC(14,2);

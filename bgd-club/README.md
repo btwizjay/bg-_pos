@@ -15,6 +15,7 @@ A standalone web application: the shop's till (point of sale) and its members cl
 | Point of sale | Everyone | The till at `/pos`: bills, payments, receipts, holds, returns and the cash drawer shift (see **Point of sale**) |
 | Products | Everyone sees stock and takes in deliveries; owner adds products, prices and counts | Products with a variant per size and colour, SKU, barcode, stock and stock history; CSV import; QR price labels for the receipt printer |
 | SKU report | Everyone (staff: today) | Every item out through the till, by SKU or entry by entry, to check against the paper stock ledgers; print or CSV |
+| Buying | Owner | Goods received notes against supplier invoices: invoiced versus received, shortage claims, credit notes, payments due; suppliers with credit days |
 | Sales | Owner | Bills and returns by date, cashier and payment, takings by payment method, best sellers, share sold to members, CSV export, void; every shift with its cash count |
 | Dashboard | Everyone | Member counts, founding members, sign-ups today and this week, WhatsApp opt-ins, members by tier, latest registrations, birthdays in the next 7 days with a WhatsApp button |
 | Returning member | Everyone | A full-screen visit flow, like registration (`/visit`): **01 Find the member** (scan their ticket QR code or type a mobile, member number or name; a scan moves straight on), **02 Record the bill** (the member at a glance, then purchase or refund, or "just checking in"), **03 All done** ("Good to see you", the updated card, a celebration when the bill takes them up a tier, Print ticket, Send on WhatsApp). The customer screen shows their card as soon as they are found, then the updated card |
@@ -107,6 +108,19 @@ The till runs in the same browser as the console, at `/pos` (**Point of sale** i
 **Returns.** **Returns** in the till: scan the receipt's QR code, choose what is coming back and whether each item goes back on the shelf, and how the money goes back. Each line is refunded at what it cost after discounts, and never more than was bought. If points paid for the bill, the same share comes back as points and the rest as money; the member's spend, tier and points go down with it. Exchanges are a return and then a new bill.
 
 **Void** (owner, on the bill under **Sales**): for a bill entered by mistake. Stock goes back and the loyalty purchase and points are undone. A bill with returns needs those voided first.
+
+## Goods received notes (GRN)
+
+**Buying** in the owner's sidebar records every delivery against its supplier invoice. Run `npm run db:migrate` once to add its tables.
+
+1. **Suppliers** tab: add the supplier once, with its credit days (they set each GRN's payment due date).
+2. **New GRN**: copy the top of the invoice: supplier, invoice number and date, the day the goods arrived, and the **invoice total as printed**.
+3. **Lines**: upload a CSV (name, sku, invoiced, received, cost, price, and any of brand, category, size, colour, barcode; the template is on the page), or scan the tags one by one. Count what arrived and correct the **Received** column. A line the catalogue does not know becomes a new product when the GRN is posted, at the selling price on the line.
+4. **Post**: only what was received goes into stock, each move linked to the GRN. Existing products keep their selling price; their cost becomes this invoice's. Posted lines cannot change.
+5. **Shortages**: invoiced but not received, valued at the invoice's unit cost (with its cents). **Shortage claim** prints a letter to the supplier asking for a credit note; record the credit note number when it arrives.
+6. **Payment**: what is due follows the printed invoice total (suppliers round line amounts their own way, so the lines can be a few cents off; the GRN shows the difference). Mark it paid with the date and cheque or reference. The GRN list shows what is still to pay, what is overdue and open claims.
+
+A GRN entered by mistake can be voided by the owner: its stock comes back out; products it created stay. Each product's stock history links to the GRN that brought it in.
 
 ## Broadcasts
 

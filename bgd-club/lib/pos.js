@@ -171,10 +171,10 @@ export async function findForTill(text) {
 }
 
 // Adds (or with a negative qty takes away) stock and keeps a record of why.
-export async function moveStock(db, { variantId, qty, kind, saleId = null, note = '', userId = null }) {
+export async function moveStock(db, { variantId, qty, kind, saleId = null, grnId = null, note = '', userId = null }) {
   if (!qty) return;
   await db.query('UPDATE product_variants SET stock = stock + $1 WHERE id = $2', [qty, variantId]);
-  await db.query('INSERT INTO stock_moves (variant_id, qty, kind, sale_id, note, created_by) VALUES ($1,$2,$3,$4,$5,$6)', [variantId, qty, kind, saleId, note, userId]);
+  await db.query('INSERT INTO stock_moves (variant_id, qty, kind, sale_id, grn_id, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)', [variantId, qty, kind, saleId, grnId, note, userId]);
 }
 
 // A unique SKU for a new variant: P0012-M-BLA, with a number added if that is taken.
