@@ -162,7 +162,7 @@ export default async function Counter({ searchParams }) {
 
           <div className="card">
             <h2>Use points</h2>
-            <p className="small muted" style={{ marginTop: -6 }}>Before the bill: use points, take the discount off in SmartPOS, then record below what the member paid.</p>
+            <p className="small muted" style={{ marginTop: -6 }}>For bills recorded by hand: use points, take the discount off the bill, then record below what the member paid. Bills rung up at the Point of sale record themselves.</p>
             <UsePoints memberId={m.id} balance={m.points_balance} min={Number(s.points_min_redeem) || 0} />
             <h2 style={{ marginTop: 20 }}>Record the bill</h2>
             <form action={addPurchase} className="form">

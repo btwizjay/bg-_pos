@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import { customerScreenEnabled, openCustomerScreen, setUpCustomerScreen, turnOffCustomerScreen, useScreenPresence } from './displayChannel';
 
-// The customer screen switch. When no transaction is going on, the customer display rests on Launch Arc;
-// the cashier turns it off while SmartPOS needs the display for a bill, and on again afterwards.
+// The customer screen switch. When no transaction is going on, the customer display rests on Launch Arc, and the
+// Point of sale shows each bill on it. Turn off hands the display to another program; Turn on brings it back.
 // Shown in the registration sidebar, under the member card and in the console sidebar.
 export default function CustomerScreenControls({ variant = 'side' }) {
   const on = useScreenPresence();

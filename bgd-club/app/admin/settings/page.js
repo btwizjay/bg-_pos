@@ -26,7 +26,7 @@ export default async function Settings({ searchParams }) {
   return (
     <>
       <SettingsTabs />
-      <div className="page-head"><div><h1>Settings</h1><p>Controls how founding membership works, what someone who is not signed in sees when they scan the QR code, points, and the SMS members get.</p></div></div>
+      <div className="page-head"><div><h1>Settings</h1><p>Controls the point of sale, how founding membership works, what someone who is not signed in sees when they scan the QR code, points, and the SMS members get.</p></div></div>
       <Flash ok={sp.ok} err={sp.err} />
       <form action={saveSettings}>
         <div className="card">
@@ -34,6 +34,25 @@ export default async function Settings({ searchParams }) {
           <div className="form">
             <div className="field"><label>Programme name</label><input name="program_name" defaultValue={s.program_name} /></div>
             <div className="field"><label>Mark purchases and refunds for review from (Rs)</label><input name="large_purchase_rs" inputMode="numeric" defaultValue={s.large_purchase_rs || '250000'} /><div className="hint">Entries of this amount or more are marked Large on the Purchases page. Nothing is blocked at the counter.</div></div>
+          </div>
+        </div>
+        <div className="card">
+          <h2>Point of sale</h2>
+          <p className="small muted" style={{ marginTop: -6 }}>What the receipt says, VAT, and how far staff can discount a bill at the till.</p>
+          <div className="form cols">
+            <div className="field"><label htmlFor="pos_shop_name">Shop name on receipts</label><input id="pos_shop_name" name="pos_shop_name" defaultValue={s.pos_shop_name || 'Branded Gallery Dept.'} /></div>
+            <div className="field"><label htmlFor="pos_address">Address</label><input id="pos_address" name="pos_address" defaultValue={s.pos_address ?? 'A1 Highway, Nittambuwa'} /></div>
+            <div className="field"><label htmlFor="pos_phone">Phone</label><input id="pos_phone" name="pos_phone" defaultValue={s.pos_phone || ''} /></div>
+          </div>
+          <div className="form cols" style={{ marginTop: 14 }}>
+            <div className="field"><label htmlFor="pos_vat_pct">VAT (%)</label><input id="pos_vat_pct" name="pos_vat_pct" inputMode="decimal" defaultValue={s.pos_vat_pct ?? '0'} /><div className="hint">Prices include VAT. 0 if the shop is not VAT registered; receipts then show no VAT line.</div></div>
+            <div className="field"><label htmlFor="pos_vat_no">VAT registration number</label><input id="pos_vat_no" name="pos_vat_no" defaultValue={s.pos_vat_no || ''} /></div>
+            <div className="field"><label htmlFor="pos_staff_max_discount_pct">Staff can discount a bill up to (%)</label><input id="pos_staff_max_discount_pct" name="pos_staff_max_discount_pct" inputMode="numeric" defaultValue={s.pos_staff_max_discount_pct ?? '10'} /><div className="hint">Item and bill discounts together. Owners have no limit.</div></div>
+          </div>
+          <div className="form" style={{ marginTop: 14 }}>
+            <div className="field"><label htmlFor="pos_receipt_footer">Receipt footer</label><input id="pos_receipt_footer" name="pos_receipt_footer" defaultValue={s.pos_receipt_footer ?? ''} /><div className="hint">For example the exchange policy.</div></div>
+            <label className="check"><input type="checkbox" name="pos_allow_negative_stock" defaultChecked={s.pos_allow_negative_stock !== ''} /> Sell items even when the console shows none in stock</label>
+            <div className="hint" style={{ marginTop: -8 }}>Keep this on until the stock counts are right. The till warns the cashier, and the count goes below zero until it is corrected.</div>
           </div>
         </div>
         <div className="card">

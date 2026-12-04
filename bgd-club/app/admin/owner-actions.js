@@ -77,6 +77,14 @@ export async function saveSettings(formData) {
     points_expiry_months: String(Math.min(money(formData.get('points_expiry_months')), 120)),
     points_sms_on: formData.get('points_sms_on') === 'on' ? 'true' : '',
     points_sms_text: clean(formData.get('points_sms_text'), 480) || DEFAULT_POINTS_SMS,
+    pos_shop_name: clean(formData.get('pos_shop_name'), 80) || 'Branded Gallery Dept.',
+    pos_address: clean(formData.get('pos_address'), 160),
+    pos_phone: clean(formData.get('pos_phone'), 40),
+    pos_vat_pct: String(Math.min(Math.max(Number(String(formData.get('pos_vat_pct') ?? '').replace(/[^\d.]/g, '')) || 0, 0), 50)),
+    pos_vat_no: clean(formData.get('pos_vat_no'), 40),
+    pos_receipt_footer: clean(formData.get('pos_receipt_footer'), 300),
+    pos_staff_max_discount_pct: String(Math.min(money(formData.get('pos_staff_max_discount_pct')), 100)),
+    pos_allow_negative_stock: formData.get('pos_allow_negative_stock') === 'on' ? 'true' : '',
   };
   await setSettings(values);
   let extra = '';

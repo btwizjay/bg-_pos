@@ -61,8 +61,7 @@ export function useCustomerScreen(view, onMessage) {
 }
 
 // ---------- Opening the customer screen automatically ----------
-// SmartPOS uses the customer-facing monitor for bill totals, so our window only appears there during
-// registration: it opens at step 3 and closes itself after the member card. Setting it up once on the POS
+// The customer screen opens by itself at step 3 of a registration and with the first scan at the Point of sale. Setting it up once on the POS
 // remembers that this computer has a customer screen, and gets Edge's permission to place windows on it.
 const FLAG = 'bgd-customer-screen';
 const WINDOW_NAME = 'bgd-customer-screen';
@@ -72,7 +71,7 @@ export function customerScreenEnabled() {
   try { return localStorage.getItem(FLAG) === 'on'; } catch { return false; }
 }
 
-// Turn off: close the customer screen now so SmartPOS has the display for a bill. It stays set up, and
+// Turn off: close the customer screen now, for example so another program can use the display. It stays set up, and
 // comes back with Turn on, or by itself at step 3 of the next registration. The message reaches the window
 // even when this page did not open it (after a reload, or from another console page).
 export function turnOffCustomerScreen() {

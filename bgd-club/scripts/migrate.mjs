@@ -45,6 +45,17 @@ try {
     points_expiry_months: '12',
     points_sms_on: 'true',
     points_sms_text: 'Thank you for shopping at Branded Gallery Dept., {first_name}! You earned {earned} points. Your balance is {points} points.',
+    // Point of sale. Prices include VAT; 0 means the shop is not VAT registered and receipts show no VAT line.
+    pos_shop_name: 'Branded Gallery Dept.',
+    pos_address: 'A1 Highway, Nittambuwa',
+    pos_phone: '',
+    pos_vat_pct: '0',
+    pos_vat_no: '',
+    pos_receipt_footer: 'Exchanges within 14 days with this receipt and tags attached. Worth the drive.',
+    // Staff can give up to this discount on a bill without the owner. Owners have no limit.
+    pos_staff_max_discount_pct: '10',
+    // Sell even when the console's stock count says none are left (counts are often behind at first).
+    pos_allow_negative_stock: 'true',
   };
   for (const [k, v] of Object.entries(defaults)) {
     await client.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO NOTHING', [k, v]);

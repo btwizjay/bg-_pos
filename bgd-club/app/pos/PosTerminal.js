@@ -1,0 +1,614 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { priceBill, settle } from '@/lib/pos-calc';
+import { rs, pts } from '@/lib/format';
+import { useCustomerScreen, customerScreenEnabled, openCustomerScreen } from '../register/displayChannel';
+import CustomerScreenControls from '../register/CustomerScreenControls';
+import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete } from './actions';
+
+// The till. One box takes everything the cashier scans or types: an item's barcode or SKU adds it, a member
+// ticket or mobile number puts the member on the bill. "3*" before a code adds three. The bill is kept in this
+// browser, so a reload never loses it, and bills can be put on hold while a customer tries something on.
+// The customer screen follows the bill line by line, then shows the change and the points earned.
+//
+// Keys: F2 the scan box, F4 bill discount, F8 pay, Esc back, Enter on "Paid" starts the next bill.
+
+const EMPTY = { lines: [], member: null, billDiscount: null, points: null, note: '' };
+const EMPTY_PAY = { card: '', cardRef: '', bank: '', bankRef: '', cash: '' };
+const num = (v) => Math.round(Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0);
+const newKey = () => Math.random().toString(36).slice(2, 10);
+
+function load(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v ?? fallback; } catch { return fallback; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: the bill still works */ }
+}
+
+// A discount as typed, for display: "10%" or "Rs 500".
+const discountText = (d) => (d && Number(d.value) > 0 ? (d.type === 'pct' ? `${d.value}%` : rs(d.value)) : '');
+
+function DiscountEditor({ value, onSave, onCancel, title }) {
+  const [type, setType] = useState(value?.type || 'pct');
+  const [amount, setAmount] = useState(value?.value ? String(value.value) : '');
+  const input = useRef(null);
+  useEffect(() => { input.current?.focus(); }, []);
+  return (
+    <form className="pos-disc" onSubmit={(e) => { e.preventDefault(); onSave(num(amount) > 0 ? { type, value: Math.min(num(amount), type === 'pct' ? 100 : 100000000) } : null); }}>
+      <b>{title}</b>
+      <div className="segmented">
+        <label><input type="radio" checked={type === 'pct'} onChange={() => setType('pct')} /> <span>%</span></label>
+        <label><input type="radio" checked={type === 'rs'} onChange={() => setType('rs')} /> <span>Rs</span></label>
+      </div>
+      <input ref={input} value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="numeric" placeholder={type === 'pct' ? '10' : '500'} aria-label="Discount" />
+      <button type="submit" className="btn small">Apply</button>
+      {value && <button type="button" className="btn ghost small" onClick={() => onSave(null)}>Remove</button>}
+      <button type="button" className="btn ghost small" onClick={onCancel}>Cancel</button>
+    </form>
+  );
+}
+
+export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, minRedeem, floatLabel }) {
+  const CART_KEY = `bgd-pos-cart-${user.id}`;
+  const HOLDS_KEY = `bgd-pos-holds-${user.id}`;
+  const PRINT_KEY = 'bgd-pos-autoprint';
+
+  const [cart, setCart] = useState(EMPTY);
+  const [holds, setHolds] = useState([]);
+  const [ready, setReady] = useState(false);
+  const [stage, setStage] = useState('cart'); // 'cart' | 'pay' | 'done'
+  const [pay, setPay] = useState(EMPTY_PAY);
+  const [done, setDone] = useState(null);
+  const [scan, setScan] = useState('');
+  const [results, setResults] = useState(null);
+  const [message, setMessage] = useState(null); // { text, tone: 'err' | 'ok' }
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(null); // a line key, or 'bill'
+  const [showHolds, setShowHolds] = useState(false);
+  const [autoPrint, setAutoPrint] = useState(true);
+  const scanRef = useRef(null);
+
+  // The bill survives a reload: it lives in this browser until it is paid or cleared.
+  useEffect(() => {
+    setCart({ ...EMPTY, ...load(CART_KEY, EMPTY) });
+    setHolds(load(HOLDS_KEY, []));
+    setAutoPrint(load(PRINT_KEY, true) !== false);
+    setReady(true);
+  }, [CART_KEY, HOLDS_KEY]);
+  useEffect(() => { if (ready) save(CART_KEY, cart); }, [cart, ready, CART_KEY]);
+  useEffect(() => { if (ready) save(HOLDS_KEY, holds); }, [holds, ready, HOLDS_KEY]);
+
+  const bill = useMemo(() => priceBill(cart.lines.map((l) => ({ ...l, unitPrice: l.price })), cart.billDiscount, vatPct), [cart.lines, cart.billDiscount, vatPct]);
+  const pointsOn = cart.points?.verified ? cart.points.points : 0;
+  const st = settle(bill.total, { points: pointsOn, card: num(pay.card), bank: num(pay.bank), cashTendered: num(pay.cash) });
+  const overLimit = !user.owner && bill.discountPct > staffMaxDiscountPct + 1e-9;
+  const pointsTooMany = pointsOn > bill.total;
+
+  const focusScan = () => setTimeout(() => scanRef.current?.focus(), 0);
+  const flash = (text, tone = 'err') => setMessage(text ? { text, tone } : null);
+
+  // The customer screen: Launch Arc when nothing is going on, the bill while it is built, then "Thank you".
+  const screenView = useMemo(() => {
+    if (stage === 'done' && done) {
+      return { view: 'paid', total: done.total, change: done.change, pointsUsed: done.pointsUsed, pointsEarned: done.pointsEarned, balance: done.balance, firstName: done.member?.firstName || null };
+    }
+    if (cart.lines.length === 0 && !cart.member) return { view: 'idle' };
+    return {
+      view: 'bill',
+      lines: bill.lines.slice(-30).map((l) => ({ label: l.label, qty: l.qty, price: l.unitPrice, discount: l.ownDiscount, total: l.net })),
+      items: bill.items,
+      subtotal: bill.subtotal,
+      discount: bill.discount,
+      total: bill.total,
+      points: pointsOn,
+      due: Math.max(bill.total - pointsOn, 0),
+      member: cart.member ? { firstName: cart.member.firstName, tier: cart.member.tier, points: cart.member.points } : null,
+    };
+  }, [stage, done, cart.lines, cart.member, bill, pointsOn]);
+  const screenOn = useCustomerScreen(screenView);
+
+  // The first scan of the day brings the customer screen up by itself, once it has been set up on this computer.
+  function wakeScreen() {
+    if (!screenOn && customerScreenEnabled()) openCustomerScreen();
+  }
+
+  function addVariant(v, qty = 1) {
+    wakeScreen();
+    setCart((c) => {
+      const last = c.lines[c.lines.length - 1];
+      // Scanning the same item again counts it again on the same line.
+      if (last && last.variantId === v.id && !last.discount) {
+        return { ...c, lines: c.lines.map((l) => (l.key === last.key ? { ...l, qty: Math.min(l.qty + qty, 999) } : l)) };
+      }
+      return { ...c, lines: [...c.lines, { key: newKey(), variantId: v.id, label: v.label, sku: v.sku, price: v.price, stock: v.stock, qty, discount: null }] };
+    });
+    flash(v.stock - qty < 0 ? `${v.label}: the console shows ${v.stock} in stock. Sold anyway; check the count later.` : null, 'warn');
+    setResults(null);
+  }
+
+  function setMember(m) {
+    wakeScreen();
+    // A different member means any points code belongs to someone else.
+    setCart((c) => ({ ...c, member: m, points: c.member?.id === m?.id ? c.points : null }));
+    setResults(null);
+    flash(m ? `${m.name} is on the bill: ${m.tier || 'member'}, ${pts(m.points)} points.` : null, 'ok');
+  }
+
+  async function onScan(e) {
+    e.preventDefault();
+    const raw = scan.trim();
+    if (!raw || busy) return;
+    const mult = /^(\d{1,3})\s*[*xX]\s*(.+)$/.exec(raw);
+    const qty = mult ? Math.max(1, Math.min(Number(mult[1]), 999)) : 1;
+    const text = mult ? mult[2] : raw;
+    setBusy(true);
+    try {
+      const r = await tillSearch(text);
+      setScan('');
+      if (r.exact) addVariant(r.exact, qty);
+      else if (r.member) setMember(r.member);
+      else {
+        setResults({ ...r, qty, text });
+        flash(r.note || null);
+      }
+    } catch {
+      flash('The console could not be reached. Check the connection and scan again.');
+    } finally {
+      setBusy(false);
+      focusScan();
+    }
+  }
+
+  async function pickMember(id) {
+    const m = await tillPickMember(id);
+    if (m) setMember(m);
+    focusScan();
+  }
+
+  const updateLine = (key, patch) => setCart((c) => ({ ...c, lines: c.lines.map((l) => (l.key === key ? { ...l, ...patch } : l)) }));
+  const removeLine = (key) => { setCart((c) => ({ ...c, lines: c.lines.filter((l) => l.key !== key) })); setEditing(null); focusScan(); };
+
+  function clearBill() {
+    if (cart.lines.length && !window.confirm('Clear this bill?')) return;
+    setCart(EMPTY);
+    setPay(EMPTY_PAY);
+    setEditing(null);
+    setResults(null);
+    flash(null);
+    focusScan();
+  }
+
+  function holdBill() {
+    if (cart.lines.length === 0) return;
+    const label = cart.member ? cart.member.name : `${bill.items} ${bill.items === 1 ? 'item' : 'items'}`;
+    setHolds((h) => [...h, { id: newKey(), at: new Date().toISOString(), label, total: bill.total, cart: { ...cart, points: null } }].slice(-12));
+    setCart(EMPTY);
+    setPay(EMPTY_PAY);
+    flash(`Bill on hold: ${label}, ${rs(bill.total)}. Recall it from Holds.`, 'ok');
+    focusScan();
+  }
+
+  function recall(h) {
+    if (cart.lines.length) {
+      // Swap: the bill on screen goes on hold in its place.
+      const label = cart.member ? cart.member.name : `${bill.items} ${bill.items === 1 ? 'item' : 'items'}`;
+      setHolds((list) => [...list.filter((x) => x.id !== h.id), { id: newKey(), at: new Date().toISOString(), label, total: bill.total, cart: { ...cart, points: null } }]);
+    } else {
+      setHolds((list) => list.filter((x) => x.id !== h.id));
+    }
+    setCart({ ...EMPTY, ...h.cart });
+    setShowHolds(false);
+    focusScan();
+  }
+
+  function startPay() {
+    if (cart.lines.length === 0) { flash('Scan an item first.'); return; }
+    if (overLimit) { flash(`Discounts come to ${bill.discountPct.toFixed(1)}%. Staff can give up to ${staffMaxDiscountPct}%; ask the owner.`); return; }
+    setEditing(null);
+    setResults(null);
+    setStage('pay');
+  }
+
+  async function complete() {
+    if (busy) return;
+    setBusy(true);
+    flash(null);
+    // The receipt window opens straight away, while the click still counts, and loads the receipt once it exists.
+    const receipt = autoPrint ? window.open('about:blank', 'bgd-receipt', 'popup,width=420,height=760') : null;
+    try {
+      const r = await tillComplete({
+        lines: cart.lines.map((l) => ({ variantId: l.variantId, qty: l.qty, discount: l.discount })),
+        billDiscount: cart.billDiscount,
+        memberId: cart.member?.id || null,
+        pointsCodeId: cart.points?.verified ? cart.points.codeId : null,
+        pay: { card: num(pay.card), cardRef: pay.cardRef, bank: num(pay.bank), bankRef: pay.bankRef, cashTendered: num(pay.cash) },
+        note: cart.note,
+      });
+      if (r.error) {
+        receipt?.close();
+        flash(r.error);
+        return;
+      }
+      if (receipt) receipt.location.href = `/pos/receipt/${r.saleId}`;
+      setDone(r);
+      setStage('done');
+      setCart(EMPTY);
+      setPay(EMPTY_PAY);
+    } catch {
+      receipt?.close();
+      flash('The console could not be reached, so the sale was not saved. Check the connection and press Complete again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function nextSale() {
+    setDone(null);
+    setStage('cart');
+    flash(null);
+    focusScan();
+  }
+
+  // Keyboard shortcuts.
+  const keys = useRef();
+  keys.current = { stage, startPay, nextSale, setStage, editing, setEditing, results, setResults };
+  useEffect(() => {
+    const onKey = (e) => {
+      const k = keys.current;
+      if (e.key === 'F2') { e.preventDefault(); if (k.stage === 'cart') scanRef.current?.focus(); }
+      if (e.key === 'F4') { e.preventDefault(); if (k.stage === 'cart') k.setEditing('bill'); }
+      if (e.key === 'F8') { e.preventDefault(); if (k.stage === 'cart') k.startPay(); }
+      if (e.key === 'Escape') {
+        if (k.stage === 'pay') k.setStage('cart');
+        else if (k.editing) k.setEditing(null);
+        else if (k.results) k.setResults(null);
+        focusScan();
+      }
+      if (e.key === 'Enter' && k.stage === 'done' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); k.nextSale(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  return (
+    <main className="pos">
+      <header className="pos-top">
+        <Link href="/admin" className="pos-logo" aria-label="Back to the console"><img src="/brand/bgd-logo-dark.png" alt="Branded Gallery Dept." /></Link>
+        <span className="pos-title">Point of sale</span>
+        <nav className="pos-links">
+          <Link href="/pos/returns">Returns</Link>
+          <Link href="/pos/shift">Shift</Link>
+          <Link href="/register">Register a member</Link>
+          <Link href="/admin">Console</Link>
+        </nav>
+        <CustomerScreenControls variant="reg" />
+        <span className="pos-who">{user.name}<small>Float {floatLabel}</small></span>
+      </header>
+
+      <section className="pos-left">
+        <form className="pos-scan" onSubmit={onScan}>
+          <input
+            ref={scanRef}
+            value={scan}
+            onChange={(e) => setScan(e.target.value)}
+            placeholder="Scan an item or member ticket, or type a name, SKU or mobile"
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            disabled={stage !== 'cart'}
+            aria-label="Scan or search"
+          />
+          <button type="submit" className="btn" disabled={busy || stage !== 'cart'}>{busy ? 'Finding' : 'Add'}</button>
+        </form>
+
+        {message && <p className={`pos-msg ${message.tone}`} role={message.tone === 'err' ? 'alert' : 'status'}>{message.text}</p>}
+
+        {results && (
+          <div className="pos-results">
+            {results.matches?.length > 0 && (
+              <>
+                <p className="pos-results-head">Items{results.qty > 1 ? `, adding ${results.qty}` : ''}</p>
+                <ul>
+                  {results.matches.map((v) => (
+                    <li key={v.id}>
+                      <button type="button" onClick={() => { addVariant(v, results.qty); focusScan(); }}>
+                        <span><b>{v.label}</b><small>{v.sku}{v.brand ? ` · ${v.brand}` : ''} · {v.stock} in stock</small></span>
+                        <span className="num">{rs(v.price)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {results.members?.length > 0 && (
+              <>
+                <p className="pos-results-head">Members</p>
+                <ul>
+                  {results.members.map((m) => (
+                    <li key={m.id}>
+                      <button type="button" onClick={() => pickMember(m.id)}>
+                        <span><b>{m.name}</b><small>{m.memberNo} · {m.phone}</small></span>
+                        <span>{m.tier}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {results.registerPhone && <p className="small"><Link href={`/register?phone=${encodeURIComponent(results.registerPhone)}`}>Register this customer</Link> (the bill stays here).</p>}
+            <button type="button" className="btn ghost small" onClick={() => { setResults(null); focusScan(); }}>Close</button>
+          </div>
+        )}
+
+        <div className="pos-cart">
+          {cart.lines.length === 0 ? (
+            <div className="pos-empty">
+              <p>Scan the first item.</p>
+              <small>A member&rsquo;s ticket or mobile number puts them on the bill. Type 3* before a code to add three.</small>
+            </div>
+          ) : (
+            <table className="pos-lines">
+              <thead><tr><th>Item</th><th className="right">Qty</th><th className="right">Price</th><th className="right">Total</th></tr></thead>
+              <tbody>
+                {bill.lines.map((l) => (
+                  <tr key={l.key} className={editing === l.key ? 'on' : ''}>
+                    <td colSpan={editing === l.key ? 4 : 1}>
+                      {editing === l.key ? (
+                        <div className="pos-line-edit">
+                          <b>{l.label}</b>
+                          <div className="pos-qty">
+                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.max(1, l.qty - 1) })} aria-label="One less">−</button>
+                            <input value={l.qty} onChange={(e) => updateLine(l.key, { qty: Math.max(1, Math.min(num(e.target.value) || 1, 999)) })} inputMode="numeric" aria-label="Quantity" />
+                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.min(999, l.qty + 1) })} aria-label="One more">+</button>
+                          </div>
+                          <DiscountEditor key={`d-${l.key}`} title="Line discount" value={l.discount} onSave={(d) => { updateLine(l.key, { discount: d }); setEditing(null); focusScan(); }} onCancel={() => { setEditing(null); focusScan(); }} />
+                          <button type="button" className="btn danger small" onClick={() => removeLine(l.key)}>Remove item</button>
+                        </div>
+                      ) : (
+                        <button type="button" className="pos-line-btn" onClick={() => setEditing(l.key)}>
+                          <b>{l.label}</b>
+                          <small>{l.sku}{l.ownDiscount > 0 ? ` · ${discountText(l.discount)} off` : ''}</small>
+                        </button>
+                      )}
+                    </td>
+                    {editing !== l.key && (
+                      <>
+                        <td className="right num">{l.qty}</td>
+                        <td className="right num">{rs(l.unitPrice)}</td>
+                        <td className="right num">{l.ownDiscount > 0 && <s>{rs(l.gross)}</s>}{rs(l.net)}</td>
+                      </>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+
+      <aside className="pos-right">
+        <div className="pos-member">
+          {cart.member ? (
+            <>
+              <div>
+                <b>{cart.member.name}</b>
+                <small>{cart.member.memberNo} · {cart.member.tier || 'Member'}{cart.member.founding ? ' · Founding' : ''}</small>
+                <small>{pts(cart.member.points)} points{cart.member.points >= minRedeem ? `, worth ${rs(cart.member.points)}` : ''}</small>
+              </div>
+              <button type="button" onClick={() => setMember(null)} disabled={stage !== 'cart'}>Remove</button>
+            </>
+          ) : (
+            <p>No member on this bill. Scan their ticket or type their mobile to earn points.</p>
+          )}
+        </div>
+
+        <dl className="pos-totals">
+          <div><dt>Items</dt><dd className="num">{bill.items}</dd></div>
+          <div><dt>Subtotal</dt><dd className="num">{rs(bill.subtotal)}</dd></div>
+          {bill.lineDiscounts > 0 && <div><dt>Item discounts</dt><dd className="num">−{rs(bill.lineDiscounts)}</dd></div>}
+          {bill.billDiscount > 0 && <div><dt>Bill discount {discountText(cart.billDiscount)}</dt><dd className="num">−{rs(bill.billDiscount)}</dd></div>}
+          {pointsOn > 0 && <div><dt>Points</dt><dd className="num">−{rs(pointsOn)}</dd></div>}
+          {vatPct > 0 && <div className="pos-vat"><dt>Includes VAT {vatPct}%</dt><dd className="num">{rs(bill.vat)}</dd></div>}
+          <div className="pos-total"><dt>To pay</dt><dd className="num">{rs(Math.max(bill.total - pointsOn, 0))}</dd></div>
+        </dl>
+        {overLimit && <p className="pos-warn">Discounts are {bill.discountPct.toFixed(1)}% of the bill. Staff can give up to {staffMaxDiscountPct}%.</p>}
+
+        {editing === 'bill' && stage === 'cart' && (
+          <DiscountEditor title="Bill discount" value={cart.billDiscount} onSave={(d) => { setCart((c) => ({ ...c, billDiscount: d })); setEditing(null); focusScan(); }} onCancel={() => { setEditing(null); focusScan(); }} />
+        )}
+
+        <div className="pos-tools">
+          <button type="button" onClick={() => setEditing('bill')} disabled={stage !== 'cart' || !cart.lines.length}>Discount <kbd>F4</kbd></button>
+          <button type="button" onClick={holdBill} disabled={stage !== 'cart' || !cart.lines.length}>Hold</button>
+          <button type="button" onClick={() => setShowHolds((v) => !v)} disabled={stage !== 'cart' || !holds.length}>Holds{holds.length ? ` (${holds.length})` : ''}</button>
+          <button type="button" onClick={clearBill} disabled={stage !== 'cart' || (!cart.lines.length && !cart.member)}>Clear</button>
+        </div>
+
+        {showHolds && holds.length > 0 && (
+          <ul className="pos-holds">
+            {holds.map((h) => (
+              <li key={h.id}>
+                <button type="button" onClick={() => recall(h)}>
+                  <span><b>{h.label}</b><small>{new Date(h.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</small></span>
+                  <span className="num">{rs(h.total)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <button type="button" className="pos-pay" onClick={startPay} disabled={stage !== 'cart' || !cart.lines.length}>
+          Pay {cart.lines.length ? rs(Math.max(bill.total - pointsOn, 0)) : ''} <kbd>F8</kbd>
+        </button>
+      </aside>
+
+      {stage === 'pay' && (
+        <PayPanel
+          bill={bill}
+          cart={cart}
+          setCart={setCart}
+          pay={pay}
+          setPay={setPay}
+          st={st}
+          pointsOn={pointsOn}
+          pointsTooMany={pointsTooMany}
+          minRedeem={minRedeem}
+          busy={busy}
+          message={message}
+          autoPrint={autoPrint}
+          setAutoPrint={(v) => { setAutoPrint(v); save(PRINT_KEY, v); }}
+          onBack={() => { setStage('cart'); flash(null); focusScan(); }}
+          onComplete={complete}
+        />
+      )}
+
+      {stage === 'done' && done && (
+        <div className="pos-overlay">
+          <div className="pos-done" role="status">
+            <p className="eyebrow">{done.receiptNo} · Paid</p>
+            {done.change > 0 ? (
+              <>
+                <p className="pos-done-label">Change</p>
+                <p className="pos-done-big num">{rs(done.change)}</p>
+              </>
+            ) : (
+              <p className="pos-done-big num">{rs(done.total)}</p>
+            )}
+            {done.member && (
+              <p className="pos-done-member">
+                {done.member.firstName}
+                {done.pointsUsed > 0 && ` used ${pts(done.pointsUsed)} points,`}
+                {done.pointsEarned > 0 ? ` earned ${pts(done.pointsEarned)} points.` : ' earned no points on this bill.'}
+                {' '}Balance {pts(done.balance)}.
+              </p>
+            )}
+            <div className="pos-done-actions">
+              <button type="button" className="reg-next" onClick={nextSale} autoFocus>Next customer</button>
+              <button type="button" className="reg-back" onClick={() => window.open(`/pos/receipt/${done.saleId}`, 'bgd-receipt', 'popup,width=420,height=760')}>Print receipt</button>
+            </div>
+            <small>Enter starts the next bill.</small>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+// Payment: points (with the member's SMS code), card, bank transfer and cash, in any mix.
+function PayPanel({ bill, cart, setCart, pay, setPay, st, pointsOn, pointsTooMany, minRedeem, busy, message, autoPrint, setAutoPrint, onBack, onComplete }) {
+  const member = cart.member;
+  const canPoints = member && member.points >= minRedeem && member.points > 0;
+  const [pointsAsk, setPointsAsk] = useState(() => String(Math.min(member?.points || 0, bill.total)));
+  const [code, setCode] = useState('');
+  const [pointsMsg, setPointsMsg] = useState('');
+  const [pointsBusy, setPointsBusy] = useState(false);
+  const cashRef = useRef(null);
+  useEffect(() => { cashRef.current?.focus(); }, []);
+
+  const set = (k) => (e) => setPay((p) => ({ ...p, [k]: e.target.value }));
+  const due = st.due;
+  const nonCash = num(pay.card) + num(pay.bank);
+  const cashNeed = Math.max(due - nonCash, 0);
+  // Quick cash: exact, then the next round notes above it.
+  const quick = [...new Set([cashNeed, Math.ceil(cashNeed / 1000) * 1000, Math.ceil(cashNeed / 5000) * 5000, Math.ceil(cashNeed / 10000) * 10000])].filter((v) => v > 0).slice(0, 4);
+
+  async function sendCode() {
+    setPointsBusy(true);
+    setPointsMsg('');
+    const points = num(pointsAsk);
+    if (points > bill.total) { setPointsMsg(`The bill is ${rs(bill.total)}; use up to ${pts(bill.total)} points.`); setPointsBusy(false); return; }
+    const r = await tillSendCode(member.id, points);
+    setPointsBusy(false);
+    if (r.error) { setPointsMsg(r.error); return; }
+    setCart((c) => ({ ...c, points: { codeId: r.codeId, points, verified: false } }));
+  }
+
+  async function verify() {
+    setPointsBusy(true);
+    setPointsMsg('');
+    const r = await tillVerifyCode(cart.points.codeId, member.id, code);
+    setPointsBusy(false);
+    if (r.error) {
+      setPointsMsg(r.error);
+      if (!r.retry) setCart((c) => ({ ...c, points: null }));
+      return;
+    }
+    setCode('');
+    setCart((c) => ({ ...c, points: { ...c.points, verified: true } }));
+    setTimeout(() => cashRef.current?.focus(), 0);
+  }
+
+  const ready = st.short === 0 && st.over === 0 && !pointsTooMany && !busy;
+
+  return (
+    <div className="pos-overlay" role="dialog" aria-label="Payment">
+      <form className="pos-paybox" onSubmit={(e) => { e.preventDefault(); if (ready) onComplete(); }}>
+        <div className="pos-pay-head">
+          <div>
+            <p className="eyebrow">Payment</p>
+            <p className="pos-pay-total num">{rs(due)}</p>
+            <small>{bill.items} {bill.items === 1 ? 'item' : 'items'} · bill {rs(bill.total)}{pointsOn > 0 ? `, ${pts(pointsOn)} points` : ''}</small>
+          </div>
+          <button type="button" className="reg-back" onClick={onBack}>Back <kbd>Esc</kbd></button>
+        </div>
+
+        {canPoints && (
+          <section className="pos-pay-points">
+            <h3>Points <small>{pts(member.points)} available</small></h3>
+            {cart.points?.verified ? (
+              <p className="pos-points-ok">
+                <b>{pts(cart.points.points)} points</b> come off the bill when it is completed.
+                <button type="button" className="btn ghost small" onClick={() => setCart((c) => ({ ...c, points: null }))}>Don&rsquo;t use points</button>
+              </p>
+            ) : cart.points?.codeId ? (
+              <div className="pos-row">
+                <label className="reg-field"><span>Code {member.firstName} reads out</span><input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={6} placeholder="123456" autoFocus autoComplete="one-time-code" /></label>
+                <button type="button" className="btn" onClick={verify} disabled={pointsBusy || code.replace(/\D/g, '').length !== 6}>{pointsBusy ? 'Checking' : `Use ${pts(cart.points.points)} points`}</button>
+                <button type="button" className="btn ghost" onClick={() => setCart((c) => ({ ...c, points: null }))}>Start again</button>
+              </div>
+            ) : (
+              <div className="pos-row">
+                <label className="reg-field"><span>Points to use (1 point = Rs 1)</span><input value={pointsAsk} onChange={(e) => setPointsAsk(e.target.value)} inputMode="numeric" /></label>
+                <button type="button" className="btn" onClick={sendCode} disabled={pointsBusy || !num(pointsAsk)}>{pointsBusy ? 'Sending' : 'Text code to member'}</button>
+              </div>
+            )}
+            {pointsMsg && <p className="reg-error" role="alert">{pointsMsg}</p>}
+            {pointsTooMany && <p className="reg-error" role="alert">The points are worth more than the bill now. Choose Don&rsquo;t use points and send a code for fewer.</p>}
+          </section>
+        )}
+
+        <section className="pos-pay-grid">
+          <label className="reg-field"><span>Card (Rs)</span><input value={pay.card} onChange={set('card')} inputMode="numeric" placeholder="0" /></label>
+          <label className="reg-field"><span>Card slip / last 4</span><input value={pay.cardRef} onChange={set('cardRef')} placeholder="Optional" autoComplete="off" /></label>
+          <label className="reg-field"><span>Bank transfer (Rs)</span><input value={pay.bank} onChange={set('bank')} inputMode="numeric" placeholder="0" /></label>
+          <label className="reg-field"><span>Transfer reference</span><input value={pay.bankRef} onChange={set('bankRef')} placeholder="Optional" autoComplete="off" /></label>
+        </section>
+        <div className="pos-pay-quick">
+          <button type="button" onClick={() => setPay((p) => ({ ...p, card: String(Math.max(due - num(p.bank), 0)), cash: '' }))}>All on card</button>
+          <button type="button" onClick={() => setPay((p) => ({ ...p, bank: String(Math.max(due - num(p.card), 0)), cash: '' }))}>All by transfer</button>
+        </div>
+
+        <section className="pos-pay-cash">
+          <label className="reg-field"><span>Cash received (Rs){cashNeed > 0 ? `, ${rs(cashNeed)} in cash` : ''}</span><input ref={cashRef} value={pay.cash} onChange={set('cash')} inputMode="numeric" placeholder={cashNeed ? String(cashNeed) : '0'} disabled={cashNeed === 0} /></label>
+          <div className="pos-pay-quick">
+            {quick.map((v) => <button key={v} type="button" onClick={() => setPay((p) => ({ ...p, cash: String(v) }))}>{v === cashNeed ? 'Exact' : rs(v)}</button>)}
+          </div>
+        </section>
+
+        <div className="pos-pay-foot">
+          <div className="pos-pay-state">
+            {st.over > 0 ? <span className="bad">Card and transfer are {rs(st.over)} more than is left to pay.</span>
+              : st.short > 0 ? <span className="bad">{rs(st.short)} still to pay</span>
+              : st.change > 0 ? <span>Change <b className="num">{rs(st.change)}</b></span>
+              : <span>Paid in full</span>}
+          </div>
+          <label className="check"><input type="checkbox" checked={autoPrint} onChange={(e) => setAutoPrint(e.target.checked)} /> Print receipt</label>
+          <button type="submit" className="reg-next" disabled={!ready}>{busy ? 'Saving' : 'Complete sale'}</button>
+        </div>
+        {message?.tone === 'err' && <p className="reg-error" role="alert">{message.text}</p>}
+      </form>
+    </div>
+  );
+}

@@ -5,8 +5,8 @@ import { pts } from '@/lib/format';
 import { spendPoints } from './points-actions';
 
 // Spending points at the counter: the cashier enters the points, the member gets a code by SMS and reads it
-// out, and the cashier types it in. The console is not connected to SmartPOS, so the cashier then takes the
-// discount off the bill there. Used on the member page and Counter (variant "console") and in the returning
+// out, and the cashier types it in. This is for bills recorded by hand; at the Point of sale (/pos) points are
+// a way to pay, spent with the bill itself. Used on the member page and Counter (variant "console") and in the returning
 // member flow (variant "visit").
 function Steps({ memberId, balance, variant, onRestart }) {
   const [state, action, pending] = useActionState(spendPoints, null);
@@ -21,7 +21,7 @@ function Steps({ memberId, balance, variant, onRestart }) {
     return (
       <div className="points-done" role="status">
         <b>Rs {pts(state.done.points)} discount approved.</b>
-        <span>Take Rs {pts(state.done.points)} off the bill in SmartPOS, then record the amount the member paid. New balance: {pts(state.done.balance)} points.</span>
+        <span>Take Rs {pts(state.done.points)} off the bill, then record the amount the member paid. New balance: {pts(state.done.balance)} points.</span>
         <button type="button" className={visit ? 'reg-back' : 'btn ghost small'} onClick={onRestart}>Done</button>
       </div>
     );

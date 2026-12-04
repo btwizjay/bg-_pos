@@ -1,0 +1,477 @@
+import { q, tx } from './db';
+import { memberNo, rs, pts } from './format';
+import { priceBill, settle, receiptNo, variantLabel } from './pos-calc';
+import { recordPurchase, refreshSpend, PurchaseRefused } from './members';
+import { recomputeMember } from './tiers';
+import { refreshPoints, spendVerifiedCode, PointsRefused } from './points';
+
+// Point of sale rules (see README, "Point of sale"):
+// - The server prices every bill again from the database. The till's own figures are only for display.
+// - A bill needs an open shift for the cashier, so every rupee of cash belongs to one drawer count.
+// - Points are a way to pay (1 point = Rs 1), checked with the member's SMS code and spent with the bill.
+// - A member's bill records a loyalty purchase of what they paid apart from points, so they earn points and
+//   move up tiers exactly as when the amount was typed at the Counter.
+// - Returns go back against the original bill: never more than was bought, refunded in proportion to what
+//   each line cost after discounts. Points that paid for the bill come back as points, the rest as money.
+
+export class PosRefused extends Error {}
+
+const MAX_LINES = 200;
+const MAX_QTY = 999;
+
+// The POS settings as numbers and flags.
+export function posSettings(s) {
+  return {
+    shopName: s.pos_shop_name || 'Branded Gallery Dept.',
+    address: s.pos_address || '',
+    phone: s.pos_phone || '',
+    vatPct: Math.min(Math.max(Number(s.pos_vat_pct) || 0, 0), 50),
+    vatNo: s.pos_vat_no || '',
+    footer: s.pos_receipt_footer || '',
+    staffMaxDiscountPct: Math.min(Math.max(Number(s.pos_staff_max_discount_pct ?? 10) || 0, 0), 100),
+    allowNegativeStock: s.pos_allow_negative_stock !== '',
+  };
+}
+
+/* ---------- Shifts ---------- */
+
+export async function openShiftFor(userId) {
+  const { rows } = await q('SELECT * FROM shifts WHERE user_id = $1 AND closed_at IS NULL', [userId]);
+  return rows[0] || null;
+}
+
+export async function openShift({ userId, float }) {
+  try {
+    const { rows } = await q('INSERT INTO shifts (user_id, opening_float) VALUES ($1,$2) RETURNING *', [userId, float]);
+    return rows[0];
+  } catch (e) {
+    if (e.code === '23505') throw new PosRefused('You already have a shift open on the till.');
+    throw e;
+  }
+}
+
+// Everything a drawer count needs: takings by payment method, returns, cash paid in and out, and the cash
+// that should be in the drawer.
+export async function shiftSummary(shiftId, db = { query: q }) {
+  // One after another: inside a transaction they share one connection, which runs a query at a time.
+  const run = async (list) => { const out = []; for (const [sql, params] of list) out.push(await db.query(sql, params)); return out; };
+  const [{ rows: shiftRows }, { rows: pay }, { rows: counts }, { rows: moves }] = await run([
+    ['SELECT s.*, u.name AS user_name FROM shifts s LEFT JOIN users u ON u.id = s.user_id WHERE s.id = $1', [shiftId]],
+    [
+      `SELECT s.kind, p.method, COALESCE(sum(p.amount), 0)::bigint AS amount
+       FROM sales s JOIN sale_payments p ON p.sale_id = s.id
+       WHERE s.shift_id = $1 AND s.status = 'DONE' GROUP BY s.kind, p.method`,
+      [shiftId]
+    ],
+    [
+      `SELECT count(*) FILTER (WHERE kind = 'SALE' AND status = 'DONE')::int AS sales,
+              count(*) FILTER (WHERE kind = 'RETURN' AND status = 'DONE')::int AS returns,
+              COALESCE(sum(total) FILTER (WHERE kind = 'SALE' AND status = 'DONE'), 0)::bigint AS sales_total,
+              COALESCE(sum(discount) FILTER (WHERE kind = 'SALE' AND status = 'DONE'), 0)::bigint AS discounts,
+              COALESCE(sum(total) FILTER (WHERE kind = 'RETURN' AND status = 'DONE'), 0)::bigint AS returns_total,
+              COALESCE(sum(vat) FILTER (WHERE kind = 'SALE' AND status = 'DONE'), 0)::bigint
+                - COALESCE(sum(vat) FILTER (WHERE kind = 'RETURN' AND status = 'DONE'), 0)::bigint AS vat,
+              count(*) FILTER (WHERE status = 'VOID')::int AS voided
+       FROM sales WHERE shift_id = $1`,
+      [shiftId]
+    ],
+    [
+      `SELECT COALESCE(sum(amount) FILTER (WHERE amount > 0), 0)::bigint AS cash_in,
+              COALESCE(-sum(amount) FILTER (WHERE amount < 0), 0)::bigint AS cash_out
+       FROM cash_moves WHERE shift_id = $1`,
+      [shiftId]
+    ],
+  ]);
+  const shift = shiftRows[0];
+  if (!shift) return null;
+  const by = (kind, method) => Number(pay.find((r) => r.kind === kind && r.method === method)?.amount || 0);
+  const methods = ['CASH', 'CARD', 'BANK', 'POINTS'].map((m) => ({ method: m, sales: by('SALE', m), refunds: by('RETURN', m), net: by('SALE', m) - by('RETURN', m) }));
+  const c = counts[0];
+  const mv = moves[0];
+  const cash = methods[0];
+  const expected = Number(shift.opening_float) + cash.net + Number(mv.cash_in) - Number(mv.cash_out);
+  return {
+    shift,
+    methods,
+    sales: c.sales,
+    returns: c.returns,
+    voided: c.voided,
+    salesTotal: Number(c.sales_total),
+    discounts: Number(c.discounts),
+    returnsTotal: Number(c.returns_total),
+    net: Number(c.sales_total) - Number(c.returns_total),
+    vat: Number(c.vat),
+    cashIn: Number(mv.cash_in),
+    cashOut: Number(mv.cash_out),
+    expected,
+  };
+}
+
+export async function addCashMove({ shiftId, amount, reason, userId }) {
+  await q('INSERT INTO cash_moves (shift_id, amount, reason, created_by) VALUES ($1,$2,$3,$4)', [shiftId, amount, reason, userId]);
+}
+
+export async function closeShift({ shiftId, userId, counted, note }) {
+  return tx(async (db) => {
+    const { rows } = await db.query('SELECT * FROM shifts WHERE id = $1 FOR UPDATE', [shiftId]);
+    const shift = rows[0];
+    if (!shift || shift.closed_at) throw new PosRefused('This shift is already closed.');
+    if (shift.user_id !== userId) throw new PosRefused('Only the cashier who opened this shift can close it.');
+    const sum = await shiftSummary(shiftId, db);
+    await db.query('UPDATE shifts SET closed_at = now(), expected_cash = $1, counted_cash = $2, note = $3 WHERE id = $4', [sum.expected, counted, note, shiftId]);
+    return { expected: sum.expected, counted, difference: counted - sum.expected };
+  });
+}
+
+/* ---------- Products and stock ---------- */
+
+// The price a variant sells at: its own, or the product's.
+export const variantPrice = (v) => (v.price === null || v.price === undefined ? Number(v.product_price) : Number(v.price));
+
+const VARIANT_SELECT = `SELECT v.id, v.product_id, v.size, v.colour, v.sku, v.barcode, v.price, v.stock, v.active,
+  p.name, p.brand, p.category, p.price AS product_price, p.active AS product_active
+  FROM product_variants v JOIN products p ON p.id = v.product_id`;
+
+const tillVariant = (v) => ({
+  id: v.id,
+  productId: v.product_id,
+  name: v.name,
+  brand: v.brand,
+  size: v.size,
+  colour: v.colour,
+  sku: v.sku,
+  barcode: v.barcode,
+  label: variantLabel(v),
+  price: variantPrice(v),
+  stock: v.stock,
+});
+
+// What the cashier typed or scanned: an exact barcode or SKU comes back as `exact`, so a scan adds the item at
+// once; otherwise up to 24 products that match by name, brand or code.
+export async function findForTill(text) {
+  const t = String(text || '').trim().slice(0, 80);
+  if (!t) return { exact: null, matches: [] };
+  const { rows: exact } = await q(
+    `${VARIANT_SELECT} WHERE (v.barcode = $1 OR lower(v.sku) = lower($1)) AND v.active AND p.active LIMIT 1`,
+    [t]
+  );
+  if (exact[0]) return { exact: tillVariant(exact[0]), matches: [] };
+  if (t.length < 2) return { exact: null, matches: [] };
+  const { rows } = await q(
+    `${VARIANT_SELECT} WHERE v.active AND p.active AND (p.name ILIKE $1 OR p.brand ILIKE $1 OR v.sku ILIKE $1 OR v.barcode ILIKE $1 OR p.category ILIKE $1)
+     ORDER BY p.name, v.id LIMIT 24`,
+    [`%${t}%`]
+  );
+  return { exact: null, matches: rows.map(tillVariant) };
+}
+
+// Adds (or with a negative qty takes away) stock and keeps a record of why.
+export async function moveStock(db, { variantId, qty, kind, saleId = null, note = '', userId = null }) {
+  if (!qty) return;
+  await db.query('UPDATE product_variants SET stock = stock + $1 WHERE id = $2', [qty, variantId]);
+  await db.query('INSERT INTO stock_moves (variant_id, qty, kind, sale_id, note, created_by) VALUES ($1,$2,$3,$4,$5,$6)', [variantId, qty, kind, saleId, note, userId]);
+}
+
+// A unique SKU for a new variant: P0012-M-BLA, with a number added if that is taken.
+export async function makeSku(db, productId, size, colour) {
+  const part = (s, n) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, n);
+  const base = [`P${String(productId).padStart(4, '0')}`, part(size, 4), part(colour, 3)].filter(Boolean).join('-');
+  for (let i = 0; i < 100; i++) {
+    const sku = i ? `${base}-${i + 1}` : base;
+    const { rows } = await db.query('SELECT 1 FROM product_variants WHERE lower(sku) = lower($1)', [sku]);
+    if (!rows[0]) return sku;
+  }
+  return `${base}-${Date.now()}`;
+}
+
+/* ---------- Bills ---------- */
+
+const money = (v) => Math.max(Math.round(Number(v) || 0), 0);
+
+// Completes a bill. `cart` is what the till sends:
+//   { lines: [{ variantId, qty, discount: { type, value } }], billDiscount, memberId, pointsCodeId,
+//     pay: { card, cardRef, bank, bankRef, cashTendered }, note }
+// Returns { saleId, receiptNo, total, change, pointsUsed, pointsEarned, balance, memberId, purchaseId }.
+// Throws PosRefused with a message for the cashier.
+export async function completeSale({ user, cart, settings, foundingTierId }) {
+  const ps = posSettings(settings);
+  const input = Array.isArray(cart?.lines) ? cart.lines.slice(0, MAX_LINES) : [];
+  const lines = input
+    .map((l) => ({ variantId: Number(l.variantId), qty: Math.min(Math.floor(Number(l.qty) || 0), MAX_QTY), discount: l.discount && { type: l.discount.type === 'pct' ? 'pct' : 'rs', value: Number(l.discount.value) || 0 } }))
+    .filter((l) => Number.isInteger(l.variantId) && l.qty > 0);
+  if (lines.length === 0) throw new PosRefused('The bill is empty. Scan an item first.');
+  const memberId = cart.memberId ? Number(cart.memberId) : null;
+  const codeId = cart.pointsCodeId ? Number(cart.pointsCodeId) : null;
+  if (codeId && !memberId) throw new PosRefused('Points can only be used with the member on the bill.');
+  const pay = cart.pay || {};
+  const note = String(cart.note || '').trim().replace(/\s+/g, ' ').slice(0, 140);
+
+  return tx(async (db) => {
+    const { rows: shifts } = await db.query('SELECT id FROM shifts WHERE user_id = $1 AND closed_at IS NULL', [user.id]);
+    if (!shifts[0]) throw new PosRefused('Open your shift on the till first.');
+    const shiftId = shifts[0].id;
+
+    // Lock the variants, so two tills selling the last one count stock correctly.
+    const ids = [...new Set(lines.map((l) => l.variantId))];
+    const { rows: variants } = await db.query(`${VARIANT_SELECT} WHERE v.id = ANY($1::int[]) FOR UPDATE OF v`, [ids]);
+    const byId = new Map(variants.map((v) => [v.id, v]));
+    for (const l of lines) {
+      const v = byId.get(l.variantId);
+      if (!v) throw new PosRefused('An item on the bill no longer exists. Remove it and scan it again.');
+      if (!v.active || !v.product_active) throw new PosRefused(`${variantLabel(v)} is no longer on sale.`);
+    }
+    if (!ps.allowNegativeStock) {
+      for (const id of ids) {
+        const v = byId.get(id);
+        const want = lines.filter((l) => l.variantId === id).reduce((a, l) => a + l.qty, 0);
+        if (want > v.stock) throw new PosRefused(`Only ${v.stock} of ${variantLabel(v)} in stock.`);
+      }
+    }
+
+    const bill = priceBill(
+      lines.map((l) => ({ ...l, unitPrice: variantPrice(byId.get(l.variantId)) })),
+      cart.billDiscount && { type: cart.billDiscount.type === 'pct' ? 'pct' : 'rs', value: Number(cart.billDiscount.value) || 0 },
+      ps.vatPct
+    );
+    if (user.role !== 'OWNER' && bill.discountPct > ps.staffMaxDiscountPct + 1e-9) {
+      throw new PosRefused(`Discounts on this bill come to ${bill.discountPct.toFixed(1)}%. Staff can give up to ${ps.staffMaxDiscountPct}%; ask the owner.`);
+    }
+
+    // Points: the code must belong to the member on the bill and be worth no more than the bill.
+    let codePoints = 0;
+    if (codeId) {
+      const { rows } = await db.query('SELECT points FROM points_codes WHERE id = $1 AND member_id = $2', [codeId, memberId]);
+      if (!rows[0]) throw new PosRefused('That points code is not for this member.');
+      codePoints = rows[0].points;
+      if (codePoints > bill.total) throw new PosRefused(`The points (${pts(codePoints)}) are worth more than the bill (${rs(bill.total)}). Send a code for fewer points.`);
+    }
+    if (memberId) {
+      const { rows } = await db.query('SELECT id FROM members WHERE id = $1', [memberId]);
+      if (!rows[0]) throw new PosRefused('That member no longer exists. Take them off the bill.');
+    }
+
+    const card = money(pay.card);
+    const bank = money(pay.bank);
+    const tendered = money(pay.cashTendered);
+    const st = settle(bill.total, { points: codePoints, card, bank, cashTendered: tendered });
+    if (st.over > 0) throw new PosRefused(`Card and bank transfer come to ${rs(st.over)} more than is left to pay.`);
+    if (st.short > 0) throw new PosRefused(`${rs(st.short)} still to pay.`);
+
+    const { rows: saleRows } = await db.query(
+      `INSERT INTO sales (kind, member_id, shift_id, subtotal, discount, total, vat, points_used, cash_tendered, change_given, note, created_by)
+       VALUES ('SALE',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+      [memberId, shiftId, bill.subtotal, bill.discount, bill.total, bill.vat, codePoints, st.cash > 0 ? tendered : 0, st.cash > 0 ? st.change : 0, note, user.id]
+    );
+    const saleId = saleRows[0].id;
+    const no = receiptNo({ id: saleId, kind: 'SALE' });
+
+    for (const l of bill.lines) {
+      const v = byId.get(l.variantId);
+      await db.query(
+        'INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [saleId, v.id, variantLabel(v), v.sku, l.qty, l.unitPrice, l.discount, l.total]
+      );
+      await moveStock(db, { variantId: v.id, qty: -l.qty, kind: 'SALE', saleId, note: no, userId: user.id });
+    }
+
+    const payments = [
+      ['POINTS', codePoints, ''],
+      ['CARD', card, String(pay.cardRef || '').trim().slice(0, 60)],
+      ['BANK', bank, String(pay.bankRef || '').trim().slice(0, 60)],
+      ['CASH', st.cash, ''],
+    ];
+    for (const [method, amount, ref] of payments) {
+      if (amount > 0) await db.query('INSERT INTO sale_payments (sale_id, method, amount, reference) VALUES ($1,$2,$3,$4)', [saleId, method, amount, ref]);
+    }
+
+    try {
+      if (codeId) await spendVerifiedCode(db, { codeId, memberId, saleId, userId: user.id, note: `Paid ${no}` });
+    } catch (e) {
+      if (e instanceof PointsRefused) throw new PosRefused(e.message);
+      throw e;
+    }
+
+    // The member's loyalty purchase: what they paid apart from points.
+    let purchaseId = null;
+    let pointsEarned = 0;
+    let balance = null;
+    if (memberId) {
+      const paid = bill.total - codePoints;
+      if (paid > 0) {
+        purchaseId = await recordPurchase(db, { memberId, amount: paid, note: no, userId: user.id, foundingTierId });
+        await db.query('UPDATE sales SET purchase_id = $1 WHERE id = $2', [purchaseId, saleId]);
+        const { rows } = await db.query('SELECT points FROM points_ledger WHERE purchase_id = $1', [purchaseId]);
+        pointsEarned = rows[0]?.points || 0;
+      }
+      const { rows } = await db.query('SELECT points_balance FROM members WHERE id = $1', [memberId]);
+      balance = rows[0]?.points_balance ?? null;
+    }
+
+    return { saleId, receiptNo: no, total: bill.total, change: st.change, cash: st.cash, pointsUsed: codePoints, pointsEarned, balance, memberId, purchaseId };
+  });
+}
+
+// A bill with what has already been returned from each line, for the returns screen.
+export async function saleForReturn(saleId) {
+  const { rows } = await q(
+    `SELECT s.*, m.full_name, m.phone FROM sales s LEFT JOIN members m ON m.id = s.member_id WHERE s.id = $1`,
+    [saleId]
+  );
+  const sale = rows[0];
+  if (!sale) return null;
+  const { rows: items } = await q(
+    `SELECT i.*,
+       COALESCE((SELECT sum(r.qty) FROM sale_items r JOIN sales rs ON rs.id = r.sale_id WHERE r.original_item_id = i.id AND rs.status = 'DONE'), 0)::int AS returned,
+       COALESCE((SELECT sum(r.total) FROM sale_items r JOIN sales rs ON rs.id = r.sale_id WHERE r.original_item_id = i.id AND rs.status = 'DONE'), 0)::bigint AS refunded
+     FROM sale_items i WHERE i.sale_id = $1 ORDER BY i.id`,
+    [saleId]
+  );
+  return { sale, items };
+}
+
+// Returns items from a bill. `items`: [{ itemId, qty, restock }]. method: how money goes back (CASH, CARD, BANK).
+// Returns { saleId, receiptNo, refund, pointsBack }.
+export async function returnSale({ user, saleId, items, method, reference = '', note = '', foundingTierId }) {
+  if (!['CASH', 'CARD', 'BANK'].includes(method)) throw new PosRefused('Choose how the money goes back.');
+  const wanted = (Array.isArray(items) ? items : [])
+    .map((i) => ({ itemId: Number(i.itemId), qty: Math.floor(Number(i.qty) || 0), restock: i.restock !== false }))
+    .filter((i) => Number.isInteger(i.itemId) && i.qty > 0);
+  if (wanted.length === 0) throw new PosRefused('Choose what is coming back.');
+
+  return tx(async (db) => {
+    const { rows: shifts } = await db.query('SELECT id FROM shifts WHERE user_id = $1 AND closed_at IS NULL', [user.id]);
+    if (!shifts[0]) throw new PosRefused('Open your shift on the till first.');
+    const { rows: saleRows } = await db.query('SELECT * FROM sales WHERE id = $1 FOR UPDATE', [saleId]);
+    const orig = saleRows[0];
+    if (!orig || orig.kind !== 'SALE') throw new PosRefused('That bill could not be found.');
+    if (orig.status !== 'DONE') throw new PosRefused('That bill was voided, so nothing can be returned from it.');
+
+    const { rows: origItems } = await db.query(
+      `SELECT i.*,
+         COALESCE((SELECT sum(r.qty) FROM sale_items r JOIN sales rs ON rs.id = r.sale_id WHERE r.original_item_id = i.id AND rs.status = 'DONE'), 0)::int AS returned,
+         COALESCE((SELECT sum(r.total) FROM sale_items r JOIN sales rs ON rs.id = r.sale_id WHERE r.original_item_id = i.id AND rs.status = 'DONE'), 0)::bigint AS refunded
+       FROM sale_items i WHERE i.sale_id = $1`,
+      [saleId]
+    );
+    const byId = new Map(origItems.map((i) => [i.id, i]));
+    const lines = [];
+    for (const w of wanted) {
+      const i = byId.get(w.itemId);
+      if (!i) throw new PosRefused('An item is not on that bill.');
+      const left = i.qty - i.returned;
+      if (w.qty > left) throw new PosRefused(left > 0 ? `Only ${left} of ${i.name} can still come back.` : `${i.name} has already come back.`);
+      // The last ones back take whatever is left of the line, so rounding never refunds more than it cost.
+      const total = w.qty === left ? Number(i.total) - Number(i.refunded) : Math.round((Number(i.total) * w.qty) / i.qty);
+      lines.push({ item: i, qty: w.qty, restock: w.restock, gross: w.qty * Number(i.unit_price), total });
+    }
+    const refund = lines.reduce((a, l) => a + l.total, 0);
+    const subtotal = lines.reduce((a, l) => a + l.gross, 0);
+
+    // Points that paid for the bill come back as points, in proportion; the rest goes back as money.
+    const { rows: prior } = await db.query(
+      `SELECT COALESCE(sum(points_used), 0)::int AS back, COALESCE(sum(total), 0)::bigint AS refunded FROM sales
+       WHERE original_sale_id = $1 AND kind = 'RETURN' AND status = 'DONE'`,
+      [saleId]
+    );
+    const pointsLeft = Math.max(orig.points_used - prior[0].back, 0);
+    const everything = Number(prior[0].refunded) + refund >= Number(orig.total);
+    const pointsBack = orig.total > 0 ? Math.min(everything ? pointsLeft : Math.round((refund * orig.points_used) / Number(orig.total)), pointsLeft, refund) : 0;
+    const moneyBack = refund - pointsBack;
+    const vatPct = orig.total > 0 && orig.vat > 0 ? (Number(orig.vat) * 100) / (Number(orig.total) - Number(orig.vat)) : 0;
+    const vat = vatPct > 0 ? Math.round((refund * vatPct) / (100 + vatPct)) : 0;
+
+    const { rows: added } = await db.query(
+      `INSERT INTO sales (kind, original_sale_id, member_id, shift_id, subtotal, discount, total, vat, points_used, note, created_by)
+       VALUES ('RETURN',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+      [saleId, orig.member_id, shifts[0].id, subtotal, subtotal - refund, refund, vat, pointsBack, String(note || '').trim().slice(0, 140), user.id]
+    );
+    const returnId = added[0].id;
+    const no = receiptNo({ id: returnId, kind: 'RETURN' });
+    for (const l of lines) {
+      await db.query(
+        `INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total, original_item_id, restocked)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [returnId, l.item.variant_id, l.item.name, l.item.sku, l.qty, l.item.unit_price, l.gross - l.total, l.total, l.item.id, l.restock && Boolean(l.item.variant_id)]
+      );
+      if (l.restock && l.item.variant_id) await moveStock(db, { variantId: l.item.variant_id, qty: l.qty, kind: 'RETURN', saleId: returnId, note: no, userId: user.id });
+    }
+    if (moneyBack > 0) await db.query('INSERT INTO sale_payments (sale_id, method, amount, reference) VALUES ($1,$2,$3,$4)', [returnId, method, moneyBack, String(reference || '').trim().slice(0, 60)]);
+    if (pointsBack > 0) await db.query("INSERT INTO sale_payments (sale_id, method, amount) VALUES ($1,'POINTS',$2)", [returnId, pointsBack]);
+
+    let purchaseId = null;
+    if (orig.member_id) {
+      const { rows: mem } = await db.query('SELECT total_spend FROM members WHERE id = $1 FOR UPDATE', [orig.member_id]);
+      if (mem[0]) {
+        if (pointsBack > 0) {
+          await db.query("INSERT INTO points_ledger (member_id, kind, points, note, created_by, sale_id) VALUES ($1,'ADJUST',$2,$3,$4,$5)",
+            [orig.member_id, pointsBack, `Points back with ${no}`, user.id, returnId]);
+          await refreshPoints(db, orig.member_id);
+        }
+        // The loyalty refund, never more than the member's recorded spend.
+        const loyalty = Math.min(moneyBack, Number(mem[0].total_spend));
+        if (loyalty > 0) {
+          try {
+            purchaseId = await recordPurchase(db, { memberId: orig.member_id, amount: loyalty, refund: true, note: no, userId: user.id, foundingTierId });
+          } catch (e) {
+            if (e instanceof PurchaseRefused) throw new PosRefused(e.message);
+            throw e;
+          }
+          await db.query('UPDATE sales SET purchase_id = $1 WHERE id = $2', [purchaseId, returnId]);
+        }
+      }
+    }
+    return { saleId: returnId, receiptNo: no, refund, moneyBack, pointsBack, memberId: orig.member_id, purchaseId };
+  });
+}
+
+// Owner only: undoes a bill or a return completely. Stock goes back, the loyalty entry is removed and points
+// spent or given back are reversed. A bill with returns against it needs those voided first.
+export async function voidSale({ user, saleId, reason, foundingTierId }) {
+  return tx(async (db) => {
+    const { rows } = await db.query('SELECT * FROM sales WHERE id = $1 FOR UPDATE', [saleId]);
+    const sale = rows[0];
+    if (!sale) throw new PosRefused('That bill could not be found.');
+    if (sale.status === 'VOID') throw new PosRefused('That bill is already voided.');
+    if (sale.kind === 'SALE') {
+      const { rows: rets } = await db.query("SELECT id FROM sales WHERE original_sale_id = $1 AND status = 'DONE'", [saleId]);
+      if (rets.length) throw new PosRefused(`Items from this bill came back on ${rets.map((r) => receiptNo({ id: r.id, kind: 'RETURN' })).join(', ')}. Void ${rets.length === 1 ? 'that return' : 'those returns'} first.`);
+    }
+    const no = receiptNo(sale);
+    const { rows: moves } = await db.query("SELECT variant_id, qty FROM stock_moves WHERE sale_id = $1 AND kind IN ('SALE','RETURN')", [saleId]);
+    for (const m of moves) await moveStock(db, { variantId: m.variant_id, qty: -m.qty, kind: 'VOID', saleId, note: `Void ${no}`, userId: user.id });
+
+    if (sale.member_id) {
+      const { rows: ledger } = await db.query("SELECT points FROM points_ledger WHERE sale_id = $1 AND kind IN ('REDEEM','ADJUST')", [saleId]);
+      for (const l of ledger) {
+        await db.query("INSERT INTO points_ledger (member_id, kind, points, note, created_by, sale_id) VALUES ($1,'ADJUST',$2,$3,$4,$5)",
+          [sale.member_id, -l.points, `Void ${no}`, user.id, saleId]);
+      }
+      // Removing the loyalty entry takes its points with it (points_ledger cascades).
+      if (sale.purchase_id) await db.query('DELETE FROM purchases WHERE id = $1', [sale.purchase_id]);
+      await refreshPoints(db, sale.member_id);
+      await refreshSpend(db, sale.member_id);
+      await recomputeMember(db, sale.member_id, foundingTierId);
+    }
+    await db.query("UPDATE sales SET status = 'VOID', voided_by = $1, voided_at = now(), void_reason = $2 WHERE id = $3", [user.id, reason, saleId]);
+    return { receiptNo: no, memberNo: sale.member_id ? memberNo(sale.member_id) : null };
+  });
+}
+
+// One bill with its lines, payments and member, for the receipt and the sale page.
+export async function loadSale(saleId) {
+  const [{ rows }, { rows: items }, { rows: payments }] = await Promise.all([
+    q(`SELECT s.*, m.full_name, m.phone, m.points_balance, t.name AS tier, u.name AS cashier, vu.name AS voided_by_name
+       FROM sales s LEFT JOIN members m ON m.id = s.member_id LEFT JOIN tiers t ON t.id = m.tier_id
+       LEFT JOIN users u ON u.id = s.created_by LEFT JOIN users vu ON vu.id = s.voided_by WHERE s.id = $1`, [saleId]),
+    q('SELECT * FROM sale_items WHERE sale_id = $1 ORDER BY id', [saleId]),
+    q("SELECT * FROM sale_payments WHERE sale_id = $1 ORDER BY CASE method WHEN 'POINTS' THEN 0 WHEN 'CARD' THEN 1 WHEN 'BANK' THEN 2 ELSE 3 END", [saleId]),
+  ]);
+  const sale = rows[0];
+  if (!sale) return null;
+  let earned = 0;
+  if (sale.purchase_id) {
+    const { rows: l } = await q('SELECT points FROM points_ledger WHERE purchase_id = $1', [sale.purchase_id]);
+    earned = l[0]?.points || 0;
+  }
+  return { sale, items, payments, earned };
+}

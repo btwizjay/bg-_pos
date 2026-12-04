@@ -66,7 +66,7 @@ export default async function VisitMember({ params }) {
         {card.points >= min && (
           <details className="vs-points">
             <summary>Use points: {pts(card.points)} available, worth Rs {pts(card.points)}</summary>
-            <p className="small muted">Before the bill: send the member a code, take the discount off in SmartPOS, then record below what they paid.</p>
+            <p className="small muted">For bills recorded by hand: send the member a code, take the discount off the bill, then record below what they paid. At the Point of sale, points are used at payment.</p>
             <UsePoints memberId={m.id} balance={card.points} min={min} variant="visit" />
           </details>
         )}

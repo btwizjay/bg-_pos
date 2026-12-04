@@ -10,14 +10,18 @@ const SETTINGS_PAGES = ['/admin/settings', '/admin/tiers', '/admin/users', '/adm
 export default function Nav({ owner }) {
   const path = usePathname();
   const items = [
+    ['/pos', 'Point of sale'],
     ['/register', 'Register a member'],
     ['/visit', 'Returning member'],
     ['/admin', 'Dashboard'],
     ['/admin/members', 'Members'],
     // Everyone: staff run the guest list at the door. Creating events and sending invitations is owner only.
     ['/admin/events', 'Events'],
+    // Everyone sees stock and takes in deliveries; owners add products and set prices.
+    ['/admin/products', 'Products'],
   ];
   const ownerItems = [
+    ['/admin/sales', 'Sales'],
     ['/admin/broadcasts', 'Broadcasts'],
     ['/admin/purchases', 'Purchases'],
     ['/admin/settings', 'Settings'],

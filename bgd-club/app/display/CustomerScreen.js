@@ -5,6 +5,7 @@ import LaunchArcHero from '../join/LaunchArcHero';
 import TagBackground from '../join/TagBackground';
 import WelcomeCard from '../register/WelcomeCard';
 import { DISPLAY_CHANNEL, PING_MS } from '../register/displayChannel';
+import { rs, pts } from '@/lib/format';
 
 const CARD_SECONDS = 15;          // the member card shows this long, then the screen rests on Launch Arc again
 const CASHIER_GONE_MS = PING_MS * 3.5; // no word from the cashier's window for this long: back to Launch Arc
@@ -37,10 +38,48 @@ function FitToScreen({ children, watch }) {
 
 const SETUP_NOTE_SECONDS = 6; // the "customer screen is set up" note shows this long
 
-// Follows the cashier's registration window. When no transaction is going on it rests on Launch Arc.
-// Step 3: the agreement. After joining: the member card for 15 seconds, then Launch Arc again.
-// The cashier's Turn off closes it (so SmartPOS has the display for a bill); Turn on, or step 3 of the next
-// registration, opens it again. Opened by the console it goes full screen by itself (with the POS Edge
+// The bill as the customer sees it while the cashier scans: the latest lines (newest at the bottom, always in
+// view), the member's name and points, and what there is to pay.
+function BillView({ bill }) {
+  const list = useRef(null);
+  useLayoutEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [bill.lines?.length, bill.total]);
+  return (
+    <main className="cs-bill">
+      <header className="cs-bill-head">
+        <img className="cs-logo" src="/brand/bgd-logo-dark.png" alt="Branded Gallery Dept." />
+        {bill.member && (
+          <p className="cs-bill-member">
+            <span>Welcome back, {bill.member.firstName}</span>
+            <small>{bill.member.tier ? `${bill.member.tier} · ` : ''}{pts(bill.member.points)} points</small>
+          </p>
+        )}
+      </header>
+      <ol className="cs-bill-lines" ref={list}>
+        {(bill.lines || []).map((l, i) => (
+          <li key={i}>
+            <span className="cs-bill-name">{l.label}<small>{l.qty} × {rs(l.price)}{l.discount > 0 ? `, ${rs(l.discount)} off` : ''}</small></span>
+            <span className="cs-bill-amt">{rs(l.total)}</span>
+          </li>
+        ))}
+        {(!bill.lines || bill.lines.length === 0) && <li className="cs-bill-wait">Your items will appear here.</li>}
+      </ol>
+      <footer className="cs-bill-foot">
+        <dl>
+          <div><dt>{bill.items} {bill.items === 1 ? 'item' : 'items'}</dt><dd>{rs(bill.subtotal)}</dd></div>
+          {bill.discount > 0 && <div><dt>You save</dt><dd>−{rs(bill.discount)}</dd></div>}
+          {bill.points > 0 && <div><dt>Points</dt><dd>−{rs(bill.points)}</dd></div>}
+        </dl>
+        <p className="cs-bill-total"><span>To pay</span><b>{rs(bill.due)}</b></p>
+      </footer>
+    </main>
+  );
+}
+
+// Follows the cashier's windows. When no transaction is going on it rests on Launch Arc.
+// Registration: the agreement at step 3, then the member card for 15 seconds. Point of sale: the bill line by
+// line as it is scanned, then "Thank you" with the change and points for 15 seconds. Then Launch Arc again.
+// The cashier's Turn off closes it; Turn on, the first scan at the till, or step 3 of the next registration,
+// opens it again. Opened by the console it goes full screen by itself (with the POS Edge
 // settings); opened by hand it needs one key press.
 export default function CustomerScreen({ heading, eventLine, message, privacyText, setup }) {
   const [view, setView] = useState({ view: 'idle' });
@@ -85,7 +124,7 @@ export default function CustomerScreen({ heading, eventLine, message, privacyTex
       const msg = e.data || {};
       if (msg.type === 'cashier-ping' || msg.type === 'show') lastCashier.current = Date.now();
       if (msg.type === 'close') {
-        // Turn off: give the display back to SmartPOS. A window opened by the console closes; one opened
+        // Turn off: give the display back (for example to another program). A window opened by the console closes; one opened
         // by hand cannot close itself, so it goes black instead.
         ch.postMessage({ type: 'screen-closed' });
         window.close();
@@ -111,9 +150,9 @@ export default function CustomerScreen({ heading, eventLine, message, privacyTex
     return () => { clearInterval(ping); clearInterval(watch); ch.close(); };
   }, []);
 
-  // The card rests on screen for a while, then Launch Arc returns.
+  // The card, and the "Thank you" after a bill, rest on screen for a while, then Launch Arc returns.
   useEffect(() => {
-    if (view.view !== 'card') return undefined;
+    if (view.view !== 'card' && view.view !== 'paid') return undefined;
     const t = setTimeout(() => setView({ view: 'idle' }), CARD_SECONDS * 1000);
     return () => clearTimeout(t);
   }, [view]);
@@ -180,8 +219,31 @@ export default function CustomerScreen({ heading, eventLine, message, privacyTex
         </main>
       )}
 
+      {view.view === 'bill' && <BillView bill={view} />}
+
+      {view.view === 'paid' && (
+        <main className="cs-paid">
+          <img className="cs-logo" src="/brand/bgd-logo-dark.png" alt="Branded Gallery Dept." />
+          <div className="cs-paid-body">
+            <p className="eyebrow">Thank you{view.firstName ? `, ${view.firstName}` : ''}</p>
+            {view.change > 0 ? (
+              <><p className="cs-paid-label">Your change</p><p className="cs-paid-big">{rs(view.change)}</p></>
+            ) : (
+              <><p className="cs-paid-label">Paid</p><p className="cs-paid-big">{rs(view.total)}</p></>
+            )}
+            {view.firstName && (
+              <p className="cs-paid-points">
+                {view.pointsEarned > 0 ? <>You earned <b>{pts(view.pointsEarned)} points</b>. </> : null}
+                Your balance is <b>{pts(view.balance)} points</b>.
+              </p>
+            )}
+          </div>
+          <p className="cs-paid-sign">Worth the drive.</p>
+        </main>
+      )}
+
       {setupNote && view.view === 'idle' && (
-        <p className="cs-setup">Customer screen is set up. Turn it off from the console while SmartPOS needs this display.</p>
+        <p className="cs-setup">Customer screen is set up. It shows each bill from the Point of sale and rests on Launch Arc in between.</p>
       )}
       {mode === 'manual' && !fullscreen && (
         <p className="cs-setup">Press Enter for full screen. To move this window: Windows + Shift + Left or Right arrow.</p>

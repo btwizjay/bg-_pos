@@ -125,22 +125,65 @@ export async function requestPointsCode({ memberId, points, userId }) {
   return { codeId: added[0].id };
 }
 
+// Checks a code the member read out against a locked points_codes row. Counts a wrong try.
+// Returns null when the code is right, or { error, retry }.
+async function checkCode(db, c, memberId, code) {
+  if (!c || c.used_at) return { error: 'This code has already been used. Send a new one.' };
+  if (new Date(c.expires_at) < new Date()) return { error: 'This code has expired. Send a new one.' };
+  if (c.attempts >= CODE_TRIES) return { error: 'Too many wrong codes. Send a new one.' };
+  const given = String(code || '').replace(/\D/g, '');
+  const ok = given.length === 6 && crypto.timingSafeEqual(Buffer.from(hashCode(memberId, given)), Buffer.from(c.code_hash));
+  if (ok) return null;
+  await db.query('UPDATE points_codes SET attempts = attempts + 1 WHERE id = $1', [c.id]);
+  const left = CODE_TRIES - c.attempts - 1;
+  return left > 0 ? { error: `That code is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.`, retry: true } : { error: 'Too many wrong codes. Send a new one.' };
+}
+
+// How long a checked code stays good for the bill it was checked for, at the point of sale.
+export const VERIFIED_CODE_MINUTES = 30;
+
+// At the point of sale: checks the code but does not spend the points yet. The points are spent with the bill
+// (spendVerifiedCode, inside the sale's transaction), so a bill that is never completed spends nothing.
+// Returns { points, balance } or { error, retry }.
+export async function verifyPointsCode({ codeId, memberId, code, userId }) {
+  const result = await tx(async (db) => {
+    const { rows } = await db.query('SELECT * FROM points_codes WHERE id = $1 AND member_id = $2 FOR UPDATE', [codeId, memberId]);
+    const c = rows[0];
+    const problem = await checkCode(db, c, memberId, code);
+    if (problem) return problem;
+    const { rows: mem } = await db.query('SELECT points_balance FROM members WHERE id = $1', [memberId]);
+    if (!mem[0] || mem[0].points_balance < c.points) return { error: `The balance is now ${pts(mem[0]?.points_balance)} points, less than ${pts(c.points)}. Send a new code.` };
+    await db.query('UPDATE points_codes SET verified_at = now() WHERE id = $1', [c.id]);
+    return { points: c.points, balance: mem[0].points_balance };
+  });
+  if (result.points) await logActivity(userId, 'points.code_checked', `${memberNo(memberId)} code for ${pts(result.points)} points checked at the till.`);
+  return result;
+}
+
+// Spends the points of a checked code on a bill. Run inside the sale's tx(). Throws PointsRefused on a problem.
+export class PointsRefused extends Error {}
+export async function spendVerifiedCode(db, { codeId, memberId, saleId, userId, note }) {
+  const { rows } = await db.query('SELECT * FROM points_codes WHERE id = $1 AND member_id = $2 FOR UPDATE', [codeId, memberId]);
+  const c = rows[0];
+  if (!c || !c.verified_at) throw new PointsRefused('The points code has not been checked. Check it again.');
+  if (c.used_at) throw new PointsRefused('This points code has already been used. Send a new one.');
+  if (new Date(c.verified_at).getTime() < Date.now() - VERIFIED_CODE_MINUTES * 60000) throw new PointsRefused('The points code was checked too long ago. Send a new one.');
+  const { rows: mem } = await db.query('SELECT points_balance FROM members WHERE id = $1 FOR UPDATE', [memberId]);
+  if (!mem[0] || mem[0].points_balance < c.points) throw new PointsRefused(`The member now has ${pts(mem[0]?.points_balance)} points, less than ${pts(c.points)}.`);
+  await db.query("INSERT INTO points_ledger (member_id, kind, points, note, created_by, sale_id) VALUES ($1,'REDEEM',$2,$3,$4,$5)", [memberId, -c.points, note || `Code ${c.id}`, userId, saleId]);
+  await db.query('UPDATE points_codes SET used_at = now() WHERE id = $1', [c.id]);
+  await refreshPoints(db, memberId);
+  return c.points;
+}
+
 // Step 2: the cashier types the code the member reads out. On success the points are spent.
 // Returns { points, balance } or { error, retry } (retry: the same code can be tried again).
 export async function confirmPointsCode({ codeId, memberId, code, userId }) {
   const result = await tx(async (db) => {
     const { rows } = await db.query('SELECT * FROM points_codes WHERE id = $1 AND member_id = $2 FOR UPDATE', [codeId, memberId]);
     const c = rows[0];
-    if (!c || c.used_at) return { error: 'This code has already been used. Send a new one.' };
-    if (new Date(c.expires_at) < new Date()) return { error: 'This code has expired. Send a new one.' };
-    if (c.attempts >= CODE_TRIES) return { error: 'Too many wrong codes. Send a new one.' };
-    const given = String(code || '').replace(/\D/g, '');
-    const ok = given.length === 6 && crypto.timingSafeEqual(Buffer.from(hashCode(memberId, given)), Buffer.from(c.code_hash));
-    if (!ok) {
-      await db.query('UPDATE points_codes SET attempts = attempts + 1 WHERE id = $1', [c.id]);
-      const left = CODE_TRIES - c.attempts - 1;
-      return left > 0 ? { error: `That code is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.`, retry: true } : { error: 'Too many wrong codes. Send a new one.' };
-    }
+    const problem = await checkCode(db, c, memberId, code);
+    if (problem) return problem;
     const { rows: mem } = await db.query('SELECT points_balance FROM members WHERE id = $1 FOR UPDATE', [memberId]);
     if (!mem[0] || mem[0].points_balance < c.points) return { error: `The balance is now ${pts(mem[0]?.points_balance)} points, less than ${pts(c.points)}. Send a new code.` };
     await db.query("INSERT INTO points_ledger (member_id, kind, points, note, created_by) VALUES ($1,'REDEEM',$2,$3,$4)", [memberId, -c.points, `Code ${c.id}`, userId]);

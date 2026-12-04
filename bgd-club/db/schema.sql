@@ -196,3 +196,136 @@ CREATE TABLE IF NOT EXISTS phone_codes (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS phone_codes_phone_idx ON phone_codes (phone, created_at DESC);
+
+-- ---------- Point of sale ----------
+-- The console is now the till: products and stock, bills, payments, returns and cash drawer shifts. A bill for
+-- a member also records their loyalty purchase (purchases), so points and tiers follow the bill by themselves.
+-- Money is whole rupees, VAT inclusive, like the rest of the console.
+CREATE TABLE IF NOT EXISTS products (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  brand      TEXT NOT NULL DEFAULT '',
+  category   TEXT NOT NULL DEFAULT '',
+  price      BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
+  cost       BIGINT NOT NULL DEFAULT 0 CHECK (cost >= 0),
+  active     BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS products_name_idx ON products (lower(name));
+
+-- One row per size and colour. The SKU is the shop's own code; the barcode is what is printed on the tag
+-- (the maker's, or empty to scan the SKU). A variant's own price, when set, replaces the product price.
+CREATE TABLE IF NOT EXISTS product_variants (
+  id         SERIAL PRIMARY KEY,
+  product_id INT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  size       TEXT NOT NULL DEFAULT '',
+  colour     TEXT NOT NULL DEFAULT '',
+  sku        TEXT NOT NULL UNIQUE,
+  barcode    TEXT UNIQUE,
+  price      BIGINT CHECK (price >= 0),
+  stock      INT NOT NULL DEFAULT 0,
+  active     BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS product_variants_product_idx ON product_variants (product_id);
+
+-- A cashier's shift on the till: the float they start with, cash paid in or out, and the cash counted at the end.
+CREATE TABLE IF NOT EXISTS shifts (
+  id            SERIAL PRIMARY KEY,
+  user_id       INT REFERENCES users(id) ON DELETE SET NULL,
+  opening_float BIGINT NOT NULL DEFAULT 0 CHECK (opening_float >= 0),
+  opened_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at     TIMESTAMPTZ,
+  expected_cash BIGINT,
+  counted_cash  BIGINT,
+  note          TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS shifts_one_open_idx ON shifts (user_id) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS shifts_opened_idx ON shifts (opened_at DESC);
+
+CREATE TABLE IF NOT EXISTS cash_moves (
+  id         SERIAL PRIMARY KEY,
+  shift_id   INT NOT NULL REFERENCES shifts(id) ON DELETE CASCADE,
+  amount     BIGINT NOT NULL CHECK (amount <> 0),
+  reason     TEXT NOT NULL DEFAULT '',
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- A bill (SALE) or a return against one (RETURN). Amounts are positive for both kinds.
+CREATE TABLE IF NOT EXISTS sales (
+  id               SERIAL PRIMARY KEY,
+  kind             TEXT NOT NULL DEFAULT 'SALE' CHECK (kind IN ('SALE','RETURN')),
+  original_sale_id INT REFERENCES sales(id) ON DELETE SET NULL,
+  member_id        INT REFERENCES members(id) ON DELETE SET NULL,
+  shift_id         INT REFERENCES shifts(id) ON DELETE SET NULL,
+  subtotal         BIGINT NOT NULL DEFAULT 0,
+  discount         BIGINT NOT NULL DEFAULT 0,
+  total            BIGINT NOT NULL DEFAULT 0,
+  vat              BIGINT NOT NULL DEFAULT 0,
+  -- SALE: points the member spent on it (1 point = Rs 1). RETURN: points given back.
+  points_used      INT NOT NULL DEFAULT 0,
+  cash_tendered    BIGINT NOT NULL DEFAULT 0,
+  change_given     BIGINT NOT NULL DEFAULT 0,
+  -- The loyalty entry this bill or return created for the member.
+  purchase_id      INT REFERENCES purchases(id) ON DELETE SET NULL,
+  status           TEXT NOT NULL DEFAULT 'DONE' CHECK (status IN ('DONE','VOID')),
+  note             TEXT NOT NULL DEFAULT '',
+  created_by       INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  voided_by        INT REFERENCES users(id) ON DELETE SET NULL,
+  voided_at        TIMESTAMPTZ,
+  void_reason      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS sales_created_idx ON sales (created_at DESC);
+CREATE INDEX IF NOT EXISTS sales_member_idx ON sales (member_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS sales_shift_idx ON sales (shift_id);
+CREATE INDEX IF NOT EXISTS sales_original_idx ON sales (original_sale_id) WHERE original_sale_id IS NOT NULL;
+
+-- Each line keeps its own name, SKU and price, so the bill reads the same after the product changes.
+-- discount is the line's own discount plus its share of the bill discount; total is what the line cost.
+CREATE TABLE IF NOT EXISTS sale_items (
+  id               SERIAL PRIMARY KEY,
+  sale_id          INT NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+  variant_id       INT REFERENCES product_variants(id) ON DELETE SET NULL,
+  name             TEXT NOT NULL,
+  sku              TEXT NOT NULL DEFAULT '',
+  qty              INT NOT NULL CHECK (qty > 0),
+  unit_price       BIGINT NOT NULL CHECK (unit_price >= 0),
+  discount         BIGINT NOT NULL DEFAULT 0,
+  total            BIGINT NOT NULL,
+  original_item_id INT REFERENCES sale_items(id) ON DELETE SET NULL,
+  restocked        BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE INDEX IF NOT EXISTS sale_items_sale_idx ON sale_items (sale_id);
+CREATE INDEX IF NOT EXISTS sale_items_original_idx ON sale_items (original_item_id) WHERE original_item_id IS NOT NULL;
+
+-- How a bill was paid, or a return refunded. CASH is the amount applied to the bill (tendered less change).
+CREATE TABLE IF NOT EXISTS sale_payments (
+  id        SERIAL PRIMARY KEY,
+  sale_id   INT NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+  method    TEXT NOT NULL CHECK (method IN ('CASH','CARD','BANK','POINTS')),
+  amount    BIGINT NOT NULL CHECK (amount > 0),
+  reference TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS sale_payments_sale_idx ON sale_payments (sale_id);
+
+-- Every change to stock: sold, returned, received, counted, or a voided bill put back.
+CREATE TABLE IF NOT EXISTS stock_moves (
+  id         SERIAL PRIMARY KEY,
+  variant_id INT NOT NULL REFERENCES product_variants(id) ON DELETE CASCADE,
+  qty        INT NOT NULL CHECK (qty <> 0),
+  kind       TEXT NOT NULL CHECK (kind IN ('SALE','RETURN','RECEIVE','ADJUST','VOID')),
+  sale_id    INT REFERENCES sales(id) ON DELETE SET NULL,
+  note       TEXT NOT NULL DEFAULT '',
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS stock_moves_variant_idx ON stock_moves (variant_id, created_at DESC);
+
+-- At the till a points code is checked first and spent with the bill, in the same transaction, so points are
+-- never spent on a bill that was not completed.
+ALTER TABLE points_codes ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+ALTER TABLE points_ledger ADD COLUMN IF NOT EXISTS sale_id INT REFERENCES sales(id) ON DELETE SET NULL;

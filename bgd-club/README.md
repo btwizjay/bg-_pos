@@ -2,15 +2,19 @@
 
 Version 1.0, September 2026. Built by Ascendit Media (Private) Limited.
 
-A standalone web application with two parts:
+A standalone web application: the shop's till (point of sale) and its members club, in one. It has three parts:
 
 1. **The QR code on the member tag** (`/join`). Every tag carries the same QR code. The cashier scans it with a signed-in phone or tablet and the registration flow opens (`/register`), full screen, in three steps: *01 The customer* (name and mobile, checked as it is typed so a returning customer is recognised at once), *02 A little more* (optional details), and *03 Over to the customer*, where the cashier turns the screen and the customer agrees and chooses WhatsApp updates themselves. The customer then sees their member card: member number, tier, founding status and benefits, which the cashier can also send to them on WhatsApp. Anyone who is not signed in, for example a customer scanning a tag or a printed Launch Arc invitation card (both open `/join`), can join on their own phone. See **Joining from the QR code** below. Staff not signed in can sign in at `/admin/login`.
 2. **The admin console** (`/admin`). The owner and shop staff sign in here to manage everything.
+3. **The point of sale** (`/pos`). The till: scan items and the member's ticket, take payment in cash, card, bank transfer or points, print the receipt. A member's bill earns points and moves them up tiers by itself. See **Point of sale** below.
 
 ## What the console does
 
 | Area | Who | What it does |
 |---|---|---|
+| Point of sale | Everyone | The till at `/pos`: bills, payments, receipts, holds, returns and the cash drawer shift (see **Point of sale**) |
+| Products | Everyone sees stock and takes in deliveries; owner adds products, prices and counts | Products with a variant per size and colour, SKU, barcode, stock and stock history; CSV import; QR price labels for the receipt printer |
+| Sales | Owner | Bills and returns by date, cashier and payment, takings by payment method, best sellers, share sold to members, CSV export, void; every shift with its cash count |
 | Dashboard | Everyone | Member counts, founding members, sign-ups today and this week, WhatsApp opt-ins, members by tier, latest registrations, birthdays in the next 7 days with a WhatsApp button |
 | Returning member | Everyone | A full-screen visit flow, like registration (`/visit`): **01 Find the member** (scan their ticket QR code or type a mobile, member number or name; a scan moves straight on), **02 Record the bill** (the member at a glance, then purchase or refund, or "just checking in"), **03 All done** ("Good to see you", the updated card, a celebration when the bill takes them up a tier, Print ticket, Send on WhatsApp). The customer screen shows their card as soon as they are found, then the updated card |
 | Counter | Everyone | The till screen: find a member by mobile or member number, see their tier and benefits, record a purchase or refund, then move to the next customer. If no one is found, register them with the number already filled in |
@@ -76,10 +80,28 @@ Members earn points on every purchase and spend them at the counter, in the spir
 - **Earning.** Each full Rs 100 of a bill earns the points set for the member's tier on the Tiers page. The defaults are Launch 1, Orbit 2, Deviation 3 and Discovery 5, so a Rs 10,000 bill earns 100 to 500 points. The tier the member was in before the bill sets the rate.
 - **Value.** 1 point = Rs 1 at the counter. Points can be used once the balance reaches the minimum in Settings (500 by default).
 - **Refunds and corrections.** A refund takes points back at the rate the member has earned them on average, and never more than their purchases have earned. Correcting a bill works its points out again; removing it removes them. Purchases recorded before points started earn nothing.
-- **Spending.** On the Counter, the member page or the Returning member screen, the cashier enters the points to use and presses **Send code to member**. The member reads out the 6-digit code from the SMS (10 minutes, 5 tries, at most 3 codes in 10 minutes). The console approves the discount; the cashier takes it off the bill in SmartPOS (the console is not connected to it) and then records the amount the member paid.
+- **Spending.** At the point of sale, points are a way to pay: at Payment the cashier enters the points and presses **Text code to member**, the member reads out the 6-digit code (10 minutes, 5 tries, at most 3 codes in 10 minutes), and the points are spent with the bill when it is completed, never on a bill that was abandoned. For bills recorded by hand (Counter, member page, Returning member), the console approves the discount, the cashier takes it off the bill and records the amount the member paid.
 - **SMS after each purchase.** "Thank you for shopping at Branded Gallery Dept., Amaya! You earned 104 points. Your balance is 104 points." Wording and on/off in Settings. Bills under Rs 100 send nothing. `{points}` also works in the birthday and welcome SMS.
 - **Expiry.** Points expire after the months set in Settings (12 by default) with no purchase and no points spent. 0 means never. A daily job at `/api/cron/points` does this (02:00 Sri Lanka time on Vercel; elsewhere call it like the birthday job).
 - **By hand.** The owner can add or take away points on a member's page, with a reason. Every change is in the member's points history and in Activity.
+
+## Point of sale
+
+The till runs in the same browser as the console, at `/pos` (**Point of sale** in the sidebar). Run `npm run db:migrate` once to add its tables.
+
+**Before the first bill.** Add products under **Products**: one at a time (**New product**: sizes and colours become a variant each, with their own SKU and opening stock), or all at once with **Import from CSV** (columns name, price and any of brand, category, size, colour, sku, barcode, cost, stock; download the template there). Importing the same file again updates the items instead of duplicating them. Scan the maker's barcode into a variant's Barcode box, or print our QR price labels (**Print labels** on the product) on the receipt printer; the Zebra scanner reads both. In **Settings → Point of sale** set the receipt details, VAT (0 when not VAT registered; prices always include VAT) and how much staff may discount.
+
+**A shift.** Each cashier opens a shift with the float in the drawer. Bills need an open shift, so every rupee belongs to one drawer count. **Shift** shows takings by payment method and what the drawer should hold; record cash paid in or out there. **Close shift** asks for the cash counted and prints the shift (Z) report with any difference. The owner sees every shift under **Sales → Shifts**.
+
+**A bill.** One box takes everything: an item's barcode or SKU adds it (`3*` before it adds three), the member's ticket QR or mobile number puts them on the bill, anything else searches products and members. Tap a line to change the quantity, discount it (% or Rs) or remove it; **F4** discounts the whole bill. Staff discounts above the limit in Settings need the owner. **Hold** parks a bill while the customer tries something on; **Holds** brings it back. The bill is kept in the browser, so a reload never loses it.
+
+**Payment** (**F8**). Any mix of points (with the member's SMS code), card, bank transfer and cash, with quick buttons for exact cash and round notes; the change is worked out. **Complete sale** saves the bill, takes the items out of stock, records the member's loyalty purchase (what they paid apart from points, so they earn points and move up tiers exactly as before), texts them their points, and prints the receipt. The receipt's QR code is its number.
+
+**The server checks every bill.** Prices come from the database, not the till; totals, discounts, stock and payment are worked out again before anything is saved, all in one transaction.
+
+**Returns.** **Returns** in the till: scan the receipt's QR code, choose what is coming back and whether each item goes back on the shelf, and how the money goes back. Each line is refunded at what it cost after discounts, and never more than was bought. If points paid for the bill, the same share comes back as points and the rest as money; the member's spend, tier and points go down with it. Exchanges are a return and then a new bill.
+
+**Void** (owner, on the bill under **Sales**): for a bill entered by mistake. Stock goes back and the loyalty purchase and points are undone. A bill with returns needs those voided first.
 
 ## Broadcasts
 
@@ -132,7 +154,7 @@ Keep the message a greeting. Members who did not opt in to updates have not agre
 
 ## Customer screen (the POS display that faces the customer)
 
-When no transaction is going on, the customer-facing display rests on the Launch Arc screen. SmartPOS uses the same display for bill totals, so the cashier turns the customer screen off for a bill and on again afterwards, with the switch that sits in the console sidebar, the registration sidebar and the bar under the member card.
+When no transaction is going on, the customer-facing display rests on the Launch Arc screen. At the point of sale it shows the bill line by line as it is scanned (with the member's name and points and what there is to pay), then "Thank you" with the change and the points earned, then Launch Arc again. The first scan of a bill brings it up by itself. **Turn off** (in the console sidebar, the till's top bar and the registration sidebar) hands the display to another program; **Turn on** brings it back.
 
 During a registration it comes up by itself at step 3 (even if it was off) with the agreement, then shows the member card for 15 seconds, then rests on Launch Arc again. The cashier's typing and the console never appear on it.
 
@@ -141,7 +163,7 @@ One-time setup on the POS computer:
 1. Double-click `scripts/pos-customer-screen.reg` (as an administrator) and accept the prompts. Close and reopen Edge. At `edge://policy` the three settings should show as OK. They let the console, and only the console, open its window on the second display and go full screen by itself.
 2. In Edge, sign in to the console and press **Set up customer screen** in the sidebar. Allow Edge to manage windows on all displays if asked. Launch Arc opens full screen on the customer display with a short "set up" note.
 
-Every day: **Turn off** before a bill (SmartPOS totals show), **Turn on** after it (Launch Arc shows). Registrations take care of themselves.
+Every day: nothing to do. Bills at the point of sale and registrations bring the screen up by themselves.
 
 Without the Edge settings the window still opens on the customer display but keeps its title bar; pressing **Enter** while it is selected makes it full screen.
 
@@ -184,10 +206,11 @@ The database already stores purchases, tiers, consent and WhatsApp opt-in, so a 
 
 ```
 app/join/            where the tag QR code lands: sends signed-in staff to registration, shows everyone else a short note (public)
+app/pos/             the till: bills and payment, receipts, returns, shifts and the shift report, price labels (staff only)
 app/register/        the full-screen counter registration flow and the welcome member card (staff only)
-app/admin/           the console: dashboard, members, tiers, settings, QR, team, activity, account
+app/admin/           the console: dashboard, members, products, sales, tiers, settings, QR, team, activity, account
 app/api/cron/        the daily jobs (birthday SMS, points expiry), called by a scheduler
-lib/                 database, sessions, tier rules, points, phone formatting, QR generation, Text.lk SMS, birthday and welcome SMS
+lib/                 database, sessions, tier rules, points, the till (pos.js, pos-calc.js), products and CSV import, phone formatting, QR generation, Text.lk SMS, birthday and welcome SMS
 db/schema.sql        database tables
 scripts/             database setup and owner account creation
 public/brand/        logo files
