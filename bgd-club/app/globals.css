@@ -956,3 +956,8 @@ table.t.grn-lines tfoot td { border-top: 2px solid var(--black); background: var
   .zrow:last-child { break-after: auto; page-break-after: auto; }
   .zlabel { border-radius: 0; }
 }
+
+/* A product's note: a banner on its page, a flag on the Products list. */
+.product-note { margin: 0 0 16px; padding: 12px 16px; background: #FBF4E6; border-left: 3px solid #B7791F; font-size: 14px; }
+.product-note b { margin-right: 8px; text-transform: uppercase; font-size: 11px; letter-spacing: .12em; }
+.product-note-flag { margin-top: 4px; font-size: 12px; color: #8A5A12; background: #FBF4E6; padding: 2px 8px; display: inline-block; border-radius: 2px; }

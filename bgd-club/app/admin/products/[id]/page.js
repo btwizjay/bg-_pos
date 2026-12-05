@@ -45,6 +45,7 @@ export default async function Product({ params, searchParams }) {
         </div>
       </div>
       <Flash ok={sp.ok} err={sp.err} />
+      {p.note && <p className="product-note" role="note"><b>Note</b> {p.note}</p>}
 
       {owner && (
         <form action={saveProduct} className="card form">
@@ -57,6 +58,7 @@ export default async function Product({ params, searchParams }) {
             <div className="field"><label htmlFor="price">Selling price (Rs)</label><input id="price" name="price" inputMode="numeric" defaultValue={p.price} required /><div className="hint">For every variant without its own price.</div></div>
             <div className="field"><label htmlFor="cost">Cost (Rs)</label><input id="cost" name="cost" inputMode="numeric" defaultValue={p.cost} /></div>
           </div>
+          <div className="field"><label htmlFor="note">Note</label><input id="note" name="note" defaultValue={p.note || ''} placeholder="Something to check later, for example with the supplier" maxLength={500} /><div className="hint">Shown at the top of this page and flagged on the Products list. Clear it when it is done.</div></div>
           <label className="check"><input type="checkbox" name="active" defaultChecked={p.active} /> On sale (shown at the till)</label>
           <div className="actions"><button className="btn" type="submit">Save details</button></div>
         </form>

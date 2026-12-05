@@ -16,7 +16,7 @@ export default async function Products({ searchParams }) {
     q: String(sp.q || '').trim().slice(0, 80),
     category: String(sp.category || '').slice(0, 60),
     brand: String(sp.brand || '').slice(0, 60),
-    stock: ['low', 'out', 'off'].includes(sp.stock) ? sp.stock : '',
+    stock: ['low', 'out', 'off', 'note'].includes(sp.stock) ? sp.stock : '',
   };
   const page = Math.max(1, Number(sp.page) || 1);
   const where = [];
@@ -27,6 +27,7 @@ export default async function Products({ searchParams }) {
   }
   if (f.category) { params.push(f.category); where.push(`p.category = $${params.length}`); }
   if (f.brand) { params.push(f.brand); where.push(`p.brand = $${params.length}`); }
+  if (f.stock === 'note') where.push("p.note <> ''");
   if (f.stock === 'off') where.push('NOT p.active');
   else where.push('p.active');
   const having = f.stock === 'out' ? 'HAVING COALESCE(sum(v.stock) FILTER (WHERE v.active), 0) <= 0'
@@ -91,6 +92,7 @@ export default async function Products({ searchParams }) {
           <option value="low">2 or fewer of a variant</option>
           <option value="out">Out of stock</option>
           <option value="off">Off sale</option>
+          <option value="note">With a note</option>
         </select>
         <button className="btn" type="submit">Filter</button>
         {active && <Link className="btn ghost" href="/admin/products">Clear</Link>}
@@ -107,7 +109,7 @@ export default async function Products({ searchParams }) {
             )}
             {rows.map((p) => (
               <tr key={p.id}>
-                <td><Link href={`/admin/products/${p.id}`}>{p.name}</Link>{p.brand && <div className="small muted">{p.brand}</div>}</td>
+                <td><Link href={`/admin/products/${p.id}`}>{p.name}</Link>{p.brand && <div className="small muted">{p.brand}</div>}{p.note && <div className="product-note-flag">Note: {p.note}</div>}</td>
                 <td>{p.category || <span className="muted">—</span>}</td>
                 <td className="right num">{p.min_price !== null && Number(p.min_price) !== Number(p.max_price) ? `${rs(p.min_price)} – ${rs(p.max_price)}` : rs(p.min_price ?? p.price)}</td>
                 <td className="right num">{p.variants}</td>

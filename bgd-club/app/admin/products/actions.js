@@ -23,12 +23,13 @@ export async function saveProduct(formData) {
     price: money(formData.get('price')),
     cost: money(formData.get('cost')),
     active: id ? formData.get('active') === 'on' : true,
+    note: String(formData.get('note') ?? '').trim().replace(/\s+/g, ' ').slice(0, 500),
   };
   if (!f.name) back(path, 'err', 'Give the product a name.');
   if (f.price > 100000000) back(path, 'err', 'Check the price.');
 
   if (id) {
-    await q('UPDATE products SET name=$1, brand=$2, category=$3, price=$4, cost=$5, active=$6, updated_at=now() WHERE id=$7', [f.name, f.brand, f.category, f.price, f.cost, f.active, id]);
+    await q('UPDATE products SET name=$1, brand=$2, category=$3, price=$4, cost=$5, active=$6, note=$7, updated_at=now() WHERE id=$8', [f.name, f.brand, f.category, f.price, f.cost, f.active, f.note, id]);
     await logActivity(user.id, 'product.updated', `${f.name} ${rs(f.price)}${f.active ? '' : ' (off sale)'}`);
     back(path, 'ok', 'Product saved.');
   }

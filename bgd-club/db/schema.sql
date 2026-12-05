@@ -429,3 +429,6 @@ CREATE TABLE IF NOT EXISTS drawer_opens (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS drawer_opens_shift_idx ON drawer_opens (shift_id);
+
+-- A note on a product for the owner and staff to see later (for example a delivery to check with the supplier).
+ALTER TABLE products ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
