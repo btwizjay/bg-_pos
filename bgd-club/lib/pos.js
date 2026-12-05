@@ -186,15 +186,6 @@ export async function findForTill(text) {
       [bare]
     );
     if (loose.length === 1) return { exact: tillVariant(loose[0]), matches: [] };
-    // A Titan model with its two-letter prefix (NU90077KM01, NR2370YM01): the code is the rest.
-    const prefixed = /^[a-z]{2}(\d[a-z0-9]{4,})$/.exec(bare);
-    if (prefixed) {
-      const { rows: tail } = await q(
-        `${VARIANT_SELECT} WHERE regexp_replace(lower(v.sku), '[^a-z0-9]', '', 'g') = $1 AND v.active AND p.active LIMIT 2`,
-        [prefixed[1]]
-      );
-      if (tail.length === 1) return { exact: tillVariant(tail[0]), matches: [] };
-    }
   }
   // A shop barcode from one of our own price tags.
   const tagId = variantIdFromShopCode(t);
