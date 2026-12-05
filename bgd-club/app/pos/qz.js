@@ -67,31 +67,45 @@ export async function kickDrawer() {
 }
 
 // ---------- Zebra price stickers ----------
-let zebraName = null;
+const ZEBRA_KEY = 'bgd-zebra-printer';
 
-// Finds the Zebra label printer through QZ Tray. Resolves to its name, or null.
-export async function findZebra() {
-  if (zebraName) return zebraName;
+// Every printer Windows has, through QZ Tray. Resolves to { printers } or { error } when QZ Tray can't be reached.
+export async function listPrinters() {
   try {
     const qz = await load();
     if (!qz.websocket.isActive()) await qz.websocket.connect({ retries: 1, delay: 1 });
     const all = await qz.printers.find();
-    const list = Array.isArray(all) ? all : [all];
-    zebraName = list.find((n) => /zebra|zdesigner|zd ?888|\bzd\d{3}/i.test(n)) || null;
-  } catch {
-    zebraName = null;
+    return { printers: (Array.isArray(all) ? all : [all]).filter(Boolean) };
+  } catch (e) {
+    return { error: `This window could not reach QZ Tray (${e?.message || e}). Check the QZ icon by the clock; if Edge asks to allow access to devices on the local network, choose Allow.` };
   }
-  return zebraName;
 }
 
-// Sends ZPL straight to the Zebra. Resolves to { ok } or { error }.
+// The Zebra: the one chosen on this computer before, else one whose name looks like a Zebra.
+// Resolves to { name } or { error, printers } (the list to choose from).
+export async function findZebra() {
+  const r = await listPrinters();
+  if (r.error) return { error: r.error, printers: [] };
+  let saved = null;
+  try { saved = localStorage.getItem(ZEBRA_KEY); } catch { /* none */ }
+  if (saved && r.printers.includes(saved)) return { name: saved };
+  const guess = r.printers.find((n) => /zebra|zdesigner|zd ?888|\bzd\d{3}|label/i.test(n));
+  if (guess) return { name: guess };
+  return { error: 'Choose the Zebra from the list below; this computer will remember it.', printers: r.printers };
+}
+
+export function chooseZebra(name) {
+  try { localStorage.setItem(ZEBRA_KEY, name); } catch { /* fine */ }
+}
+
+// Sends ZPL straight to the Zebra. Resolves to { ok, printer } or { error, printers }.
 export async function printZpl(zpl) {
-  const name = await findZebra();
-  if (!name) return { error: 'QZ Tray could not find the Zebra. Check the QZ icon by the clock and that the Zebra is on and plugged in.' };
+  const z = await findZebra();
+  if (!z.name) return z;
   try {
-    await qzLib.print(qzLib.configs.create(name), [{ type: 'raw', format: 'command', flavor: 'plain', data: zpl }]);
-    return { ok: true, printer: name };
+    await qzLib.print(qzLib.configs.create(z.name), [{ type: 'raw', format: 'command', flavor: 'plain', data: zpl }]);
+    return { ok: true, printer: z.name };
   } catch (e) {
-    return { error: `The Zebra did not take the job: ${e?.message || e}` };
+    return { error: `${z.name} did not take the job: ${e?.message || e}`, printers: [] };
   }
 }

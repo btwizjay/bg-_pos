@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { stickersZpl } from '@/lib/zpl';
-import { printZpl } from '../../qz';
+import { printZpl, chooseZebra } from '../../qz';
 
 const NUDGE_KEY = 'bgd-zebra-nudge';
 const DEFAULT_NUDGE = { x: 0, y: 0, gap: 3 };
@@ -15,7 +15,7 @@ export default function LabelTools({ base, variants = [], each, only, layout, co
   const router = useRouter();
   const [nudge, setNudge] = useState(DEFAULT_NUDGE);
   const [showNudge, setShowNudge] = useState(false);
-  const [zebra, setZebra] = useState({ busy: false, msg: '', bad: false });
+  const [zebra, setZebra] = useState({ busy: false, msg: '', bad: false, printers: [] });
 
   useEffect(() => {
     try { setNudge({ ...DEFAULT_NUDGE, ...JSON.parse(localStorage.getItem(NUDGE_KEY) || '{}') }); } catch { /* keep the default */ }
@@ -46,9 +46,11 @@ export default function LabelTools({ base, variants = [], each, only, layout, co
   async function sendToZebra() {
     if (!labels.length || zebra.busy) return;
     if (labels.length > 200 && !window.confirm(`Print ${labels.length} stickers on the Zebra?`)) return;
-    setZebra({ busy: true, msg: 'Sending to the Zebra…', bad: false });
+    setZebra({ busy: true, msg: 'Sending to the Zebra…', bad: false, printers: [] });
     const r = await printZpl(stickersZpl(labels, nudge));
-    setZebra(r.ok ? { busy: false, msg: `Sent ${labels.length} ${labels.length === 1 ? 'sticker' : 'stickers'} to ${r.printer}.`, bad: false } : { busy: false, msg: r.error, bad: true });
+    setZebra(r.ok
+      ? { busy: false, msg: `Sent ${labels.length} ${labels.length === 1 ? 'sticker' : 'stickers'} to ${r.printer}.`, bad: false, printers: [] }
+      : { busy: false, msg: r.error, bad: true, printers: r.printers || [] });
   }
   return (
     <div className="tk-tools label-tools">
@@ -72,6 +74,14 @@ export default function LabelTools({ base, variants = [], each, only, layout, co
       <button type="button" onClick={() => window.print()}>{isZebra ? 'Print with print window' : `Print ${count} ${count === 1 ? 'label' : 'labels'}`}</button>
       <button type="button" onClick={() => window.close()}>Close</button>
       {zebra.msg && <p className={`label-hint${zebra.bad ? ' bad' : ''}`} role="status">{zebra.msg}</p>}
+      {zebra.printers.length > 0 && (
+        <div className="label-nudge">
+          <span>Printers on this computer:</span>
+          {zebra.printers.map((n) => (
+            <button key={n} type="button" onClick={() => { chooseZebra(n); setZebra({ busy: false, msg: `${n} chosen. Press Print on Zebra again.`, bad: false, printers: [] }); }}>{n}</button>
+          ))}
+        </div>
+      )}
       {isZebra && <p className="label-hint"><b>Print on Zebra</b> sends the stickers straight to the Zebra (needs QZ Tray on this computer; works from any window). <b>Print with print window</b> is the old way: only from normal Edge, choosing the Zebra, paper 77.5 × 26 mm, margins None, scale 100.</p>}
       {isZebra && showNudge && (
         <div className="label-nudge">
