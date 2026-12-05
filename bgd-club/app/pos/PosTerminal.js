@@ -6,6 +6,7 @@ import { priceBill, settle, CARD_TYPES } from '@/lib/pos-calc';
 import { rs, pts } from '@/lib/format';
 import { useCustomerScreen, customerScreenEnabled, openCustomerScreen } from '../register/displayChannel';
 import CustomerScreenControls from '../register/CustomerScreenControls';
+import { connectQz, kickDrawer } from './qz';
 import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete, tillOpenDrawer } from './actions';
 
 // The till. One box takes everything the cashier scans or types: an item's barcode or SKU adds it, a member
@@ -71,7 +72,11 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
   const [showHolds, setShowHolds] = useState(false);
   const [autoPrint, setAutoPrint] = useState(true);
   const [drawerAsk, setDrawerAsk] = useState(false);
+  const [qzOk, setQzOk] = useState(false);
   const scanRef = useRef(null);
+
+  // QZ Tray on this computer opens the drawer without paper; found once when the till opens.
+  useEffect(() => { connectQz().then(setQzOk); }, []);
 
   // The bill survives a reload: it lives in this browser until it is paid or cleared.
   useEffect(() => {
@@ -243,8 +248,9 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
     flash(null);
     // The receipt window opens straight away, while the click still counts, and loads the receipt once it exists.
     const receipt = autoPrint ? window.open('about:blank', 'bgd-receipt', 'popup,width=420,height=760') : null;
-    // No receipt but cash to put away: open the drawer by itself.
-    const drawer = !autoPrint && st.cash > 0 ? openDrawerWindow() : null;
+    // Cash to put away: QZ Tray opens the drawer after the sale; without it and without a receipt, a short strip.
+    const cashIn = st.cash > 0;
+    const drawer = cashIn && !qzOk && !autoPrint ? openDrawerWindow() : null;
     try {
       const r = await tillComplete({
         lines: cart.lines.map((l) => (l.open ? { sku: l.sku, price: l.price, name: l.name, qty: l.qty, discount: l.discount } : { variantId: l.variantId, qty: l.qty, discount: l.discount, price: l.typedPrice ? l.price : undefined })),
@@ -264,6 +270,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
         return;
       }
       if (receipt) receipt.location.href = `/pos/receipt/${r.saleId}`;
+      if (cashIn && qzOk) kickDrawer();
       setDone(r);
       setStage('done');
       setCart(EMPTY);
@@ -317,7 +324,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
           <Link href="/register">Register a member</Link>
           <Link href="/admin">Console</Link>
         </nav>
-        <button type="button" className="pos-drawer-btn" onClick={() => setDrawerAsk(true)} disabled={stage === 'pay'}>Open drawer</button>
+        <button type="button" className="pos-drawer-btn" onClick={() => setDrawerAsk(true)} disabled={stage === 'pay'} title={qzOk ? 'Opens through QZ Tray, no paper' : 'QZ Tray not found: prints a short strip'}>Open drawer<i className={`pos-qz-dot${qzOk ? ' on' : ''}`} aria-hidden="true" /></button>
         <CustomerScreenControls variant="reg" />
         <span className="pos-who">{user.name}<small>Float {floatLabel}</small></span>
       </header>
@@ -509,7 +516,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
         />
       )}
 
-      {drawerAsk && <DrawerDialog onClose={() => { setDrawerAsk(false); focusScan(); }} />}
+      {drawerAsk && <DrawerDialog qzOk={qzOk} onClose={() => { setDrawerAsk(false); focusScan(); }} />}
 
       {stage === 'done' && done && (
         <div className="pos-overlay">
@@ -712,7 +719,7 @@ function PayPanel({ bill, cart, setCart, pay, setPay, terminals, cardTotal, st, 
 }
 
 // "Open drawer" without a sale: the cashier says why, it is logged on the shift, and the drawer opens.
-function DrawerDialog({ onClose }) {
+function DrawerDialog({ qzOk, onClose }) {
   const [reason, setReason] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -721,11 +728,16 @@ function DrawerDialog({ onClose }) {
     if (busy) return;
     setBusy(true);
     setErr('');
-    // Opened now, while the click still counts; closed again if the console says no.
-    const w = openDrawerWindow();
+    // Without QZ Tray the strip window opens now, while the click still counts; closed again if the console says no.
+    const w = qzOk ? null : openDrawerWindow();
     const r = await tillOpenDrawer(reason).catch(() => ({ error: 'The console could not be reached. Try again.' }));
+    if (r.error) { setBusy(false); w?.close(); setErr(r.error); return; }
+    if (qzOk && !(await kickDrawer())) {
+      setBusy(false);
+      setErr('QZ Tray did not answer, so the drawer stayed shut. Check the QZ icon by the clock, then try again.');
+      return;
+    }
     setBusy(false);
-    if (r.error) { w?.close(); setErr(r.error); return; }
     onClose();
   }
   return (

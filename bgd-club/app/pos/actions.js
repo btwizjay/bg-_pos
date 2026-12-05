@@ -10,6 +10,7 @@ import { memberNo, displayPhone, normalizePhone, parseMemberNo, rs, pts } from '
 import { memberFilters } from '@/lib/members';
 import { requestPointsCode, verifyPointsCode, sendPointsSms } from '@/lib/points';
 import { PAY_METHODS } from '@/lib/pos-calc';
+import { signForQz } from '@/lib/qz-sign';
 import {
   PosRefused, findForTill, cleanSku, completeSale, returnSale, openShift, openShiftFor, addCashMove, closeShift, logDrawerOpen,
 } from '@/lib/pos';
@@ -127,6 +128,15 @@ export async function tillReturn(payload) {
 }
 
 /* ---------- Cash drawer ---------- */
+// Signs a QZ Tray request for the till's drawer signal. Only for signed-in staff, and only QZ's own short
+// request strings.
+export async function tillQzSign(toSign) {
+  await requireUser();
+  const text = String(toSign ?? '');
+  if (!text || text.length > 20000) return '';
+  return signForQz(text);
+}
+
 // "Open drawer" without a sale: logged with who and why, then the till prints the drawer-kick page.
 export async function tillOpenDrawer(reason) {
   const user = await requireUser();

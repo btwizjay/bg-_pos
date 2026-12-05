@@ -1,6 +1,11 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // qz-tray (the till's cash drawer) tries an optional add-on, lna, inside a try/catch; it is not needed.
+  webpack(config) {
+    config.resolve.fallback = { ...(config.resolve.fallback || {}), lna: false };
+    return config;
+  },
   async headers() {
     return [
       {
