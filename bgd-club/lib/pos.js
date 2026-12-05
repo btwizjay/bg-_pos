@@ -193,13 +193,53 @@ export async function findForTill(text) {
     const { rows: tagged } = await q(`${VARIANT_SELECT} WHERE v.id = $1 AND v.active AND p.active`, [tagId]);
     if (tagged[0]) return { exact: tillVariant(tagged[0]), matches: [] };
   }
-  if (t.length < 2) return { exact: null, matches: [] };
+  const matches = await searchVariants(t);
+  const codeLike = !/\s/.test(t) && t.length >= 6 && /\d/.test(t) && /[a-z]/i.test(t);
+  if (codeLike && matches.length === 1) return { exact: matches[0], matches: [] };
+  return { exact: null, matches };
+}
+
+// Items for a search or a half-typed word: every word must match the name, brand, code, barcode, category,
+// size or colour (in any order, dashes and spaces ignored), and a code that is nearly right (a wrong or missing
+// size, as LM034906 for LM0349-08) brings up that style's sizes. Closest codes first. Up to `limit` variants.
+export async function searchVariants(text, limit = 24) {
+  const t = String(text || '').trim().slice(0, 80);
+  if (t.length < 2) return [];
+  const words = t.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 5);
+  const params = [];
+  const wordConds = words.map((w) => {
+    params.push(`%${w}%`);
+    const like = `$${params.length}`;
+    const bareW = w.replace(/[^a-z0-9]/g, '');
+    let bareCond = '';
+    if (bareW.length >= 3) {
+      params.push(`%${bareW}%`);
+      bareCond = ` OR regexp_replace(lower(p.name || ' ' || v.sku), '[^a-z0-9]', '', 'g') LIKE $${params.length}`;
+    }
+    return `(p.name ILIKE ${like} OR p.brand ILIKE ${like} OR v.sku ILIKE ${like} OR v.barcode ILIKE ${like} OR p.category ILIKE ${like} OR v.size ILIKE ${like} OR v.colour ILIKE ${like}${bareCond})`;
+  });
+  const bare = t.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const skuBare = "regexp_replace(lower(v.sku), '[^a-z0-9]', '', 'g')";
+  let near = 'FALSE';
+  let rank = '2';
+  if (bare.length >= 2) {
+    params.push(`${bare}%`);
+    const starts = `$${params.length}`;
+    rank = `CASE WHEN ${skuBare} LIKE ${starts} THEN 0 ELSE 2 END`;
+    if (bare.length >= 5 && /\d/.test(bare)) {
+      params.push(`${bare.slice(0, 6)}%`);
+      const style = `$${params.length}`;
+      near = `(${skuBare} LIKE ${starts} OR ${skuBare} LIKE ${style})`;
+      rank = `CASE WHEN ${skuBare} LIKE ${starts} THEN 0 WHEN ${skuBare} LIKE ${style} THEN 1 ELSE 2 END`;
+    }
+  }
+  params.push(limit);
   const { rows } = await q(
-    `${VARIANT_SELECT} WHERE v.active AND p.active AND (p.name ILIKE $1 OR p.brand ILIKE $1 OR v.sku ILIKE $1 OR v.barcode ILIKE $1 OR p.category ILIKE $1)
-     ORDER BY p.name, v.id LIMIT 24`,
-    [`%${t}%`]
+    `${VARIANT_SELECT} WHERE v.active AND p.active AND ((${wordConds.join(' AND ')}) OR ${near})
+     ORDER BY ${rank}, p.name, v.id LIMIT $${params.length}`,
+    params
   );
-  return { exact: null, matches: rows.map(tillVariant) };
+  return rows.map(tillVariant);
 }
 
 // Adds (or with a negative qty takes away) stock and keeps a record of why.

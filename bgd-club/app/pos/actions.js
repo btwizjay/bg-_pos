@@ -12,7 +12,7 @@ import { requestPointsCode, verifyPointsCode, sendPointsSms } from '@/lib/points
 import { PAY_METHODS } from '@/lib/pos-calc';
 import { signForQz } from '@/lib/qz-sign';
 import {
-  PosRefused, findForTill, cleanSku, completeSale, returnSale, openShift, openShiftFor, addCashMove, closeShift, logDrawerOpen, linkBarcode,
+  PosRefused, findForTill, cleanSku, completeSale, returnSale, openShift, openShiftFor, addCashMove, closeShift, logDrawerOpen, linkBarcode, searchVariants,
 } from '@/lib/pos';
 
 const money = (v) => Math.round(Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0);
@@ -100,6 +100,15 @@ export async function tillComplete(cart) {
   if (r.purchaseId) after(() => sendPointsSms(r.purchaseId, user.id));
   if (r.memberId) revalidatePath(`/admin/members/${r.memberId}`);
   return { ok: true, ...r, member: r.memberId ? await tillMember(r.memberId) : null };
+}
+
+/* ---------- Suggestions while typing ---------- */
+// Items that match what is typed so far in the scan box, for the list under it. Never adds anything.
+export async function tillSuggest(raw) {
+  await requireUser();
+  const text = String(raw || '').trim().slice(0, 80);
+  if (text.length < 2) return { matches: [] };
+  return { matches: await searchVariants(text, 8) };
 }
 
 /* ---------- Linking a tag's barcode ---------- */

@@ -687,6 +687,8 @@ kbd { font-family: var(--font); font-size: 10px; border: 1px solid currentColor;
 .pos-drawer-btn { flex: none; background: transparent; color: #CFC8BE; border: 1px solid #3A3631; border-radius: var(--radius); font-size: 13px; padding: 6px 12px; cursor: pointer; }
 .pos-drawer-btn:hover:not(:disabled) { color: var(--white); border-color: #6A645C; }
 .pos-drawer-box { width: min(520px, 100%); }
+.pos-suggest { margin-top: -6px; }
+.pos-suggest ul { max-height: 340px; overflow-y: auto; }
 .pos-link { border-top: 1px solid var(--limestone); margin-top: 10px; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .pos-qz-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #6A645C; margin-left: 8px; vertical-align: middle; }
 .pos-qz-dot.on { background: #4CAF50; }

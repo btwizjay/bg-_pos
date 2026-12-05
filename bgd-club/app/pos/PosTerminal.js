@@ -7,7 +7,7 @@ import { rs, pts } from '@/lib/format';
 import { useCustomerScreen, customerScreenEnabled, openCustomerScreen } from '../register/displayChannel';
 import CustomerScreenControls from '../register/CustomerScreenControls';
 import { connectQz, kickDrawer } from './qz';
-import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete, tillOpenDrawer, tillLinkBarcode } from './actions';
+import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete, tillOpenDrawer, tillLinkBarcode, tillSuggest } from './actions';
 
 // The till. One box takes everything the cashier scans or types: an item's barcode or SKU adds it, a member
 // ticket or mobile number puts the member on the bill. "3*" before a code adds three. The bill is kept in this
@@ -66,6 +66,9 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
   const [done, setDone] = useState(null);
   const [scan, setScan] = useState('');
   const [results, setResults] = useState(null);
+  const [suggest, setSuggest] = useState([]); // items matching what is typed so far
+  const suggestTimer = useRef(null);
+  const suggestId = useRef(0);
   const [message, setMessage] = useState(null); // { text, tone: 'err' | 'ok' }
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(null); // a line key, or 'bill'
@@ -170,8 +173,32 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
     await runScan(scan.trim());
   }
 
+  // Suggestions while typing: a short pause after the last key asks the console for matching items. A scanner
+  // types its whole code and presses Enter within that pause, so a scan never shows the list.
+  function typed(value) {
+    setScan(value);
+    clearTimeout(suggestTimer.current);
+    const text = value.trim();
+    if (text.length < 2 || /^\d+\s*[*xX]\s*$/.test(text)) { setSuggest([]); return; }
+    const id = ++suggestId.current;
+    suggestTimer.current = setTimeout(async () => {
+      const r = await tillSuggest(text).catch(() => ({ matches: [] }));
+      if (id === suggestId.current) setSuggest(r.matches || []);
+    }, 250);
+  }
+  function pickSuggestion(v) {
+    suggestId.current += 1;
+    setSuggest([]);
+    setScan('');
+    addVariant(v, 1);
+    focusScan();
+  }
+
   // What was scanned or typed: an item, a member, or a search. Also used when a barcode lands in a price box.
   async function runScan(raw) {
+    clearTimeout(suggestTimer.current);
+    suggestId.current += 1;
+    setSuggest([]);
     if (!raw || busy) return;
     const mult = /^(\d{1,3})\s*[*xX]\s*(.+)$/.exec(raw);
     const qty = mult ? Math.max(1, Math.min(Number(mult[1]), 999)) : 1;
@@ -338,7 +365,8 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
           <input
             ref={scanRef}
             value={scan}
-            onChange={(e) => setScan(e.target.value)}
+            onChange={(e) => typed(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') setSuggest([]); }}
             placeholder="Scan an item or member ticket, or type a name, SKU or mobile"
             autoFocus
             autoComplete="off"
@@ -348,6 +376,21 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
           />
           <button type="submit" className="btn" disabled={busy || stage !== 'cart'}>{busy ? 'Finding' : 'Add'}</button>
         </form>
+
+        {suggest.length > 0 && !results && stage === 'cart' && (
+          <div className="pos-results pos-suggest">
+            <ul>
+              {suggest.map((v) => (
+                <li key={v.id}>
+                  <button type="button" onClick={() => pickSuggestion(v)}>
+                    <span><b>{v.label}</b><small>{v.sku}{v.brand ? ` · ${v.brand}` : ''} · {v.stock} in stock</small></span>
+                    <span className="num">{rs(v.price)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {message && <p className={`pos-msg ${message.tone}`} role={message.tone === 'err' ? 'alert' : 'status'}>{message.text}</p>}
 
