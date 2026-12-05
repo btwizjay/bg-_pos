@@ -126,7 +126,23 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
     if (!screenOn && customerScreenEnabled()) openCustomerScreen();
   }
 
+  // How many of a catalogue item are on the bill (all its lines), and how many more its stock allows.
+  const onBill = (variantId, lines = cart.lines) => lines.filter((l) => l.variantId === variantId).reduce((a, l) => a + l.qty, 0);
+  const roomFor = (v) => Math.max(0, Number(v.stock) - onBill(v.id));
+
   function addVariant(v, qty = 1, typedPrice = null) {
+    // Never more on the bill than there is in stock.
+    const room = roomFor(v);
+    if (room <= 0) {
+      flash(Number(v.stock) > 0 ? `All ${v.stock} of ${v.label} in stock are on the bill already.` : `${v.label} shows no stock. If it is in the shop, ask the owner to correct its stock.`);
+      setResults(null);
+      focusScan();
+      return;
+    }
+    if (qty > room) {
+      flash(`Only ${v.stock} of ${v.label} in stock, so ${room} added.`, 'warn');
+      qty = room;
+    } else flash(null);
     if (typedPrice !== null) {
       wakeScreen();
       setCart((c) => ({ ...c, lines: [...c.lines, { key: newKey(), variantId: v.id, label: v.label, sku: v.sku, price: typedPrice, typedPrice: true, stock: v.stock, qty, discount: null }] }));
@@ -144,8 +160,6 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
       }
       return { ...c, lines: [...c.lines, { key: newKey(), variantId: v.id, label: v.label, sku: v.sku, price: v.price, stock: v.stock, qty, discount: null }] };
     });
-    // Stock counts only matter when the owner has switched stock limits on; otherwise a sale is never held up.
-    flash(stockLimits && v.stock - qty < 0 ? `${v.label}: only ${v.stock} in stock, so this bill will be refused. Ask the owner.` : null, 'warn');
     setResults(null);
   }
 
@@ -469,8 +483,8 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
                           <b>{l.label}</b>
                           <div className="pos-qty">
                             <button type="button" onClick={() => updateLine(l.key, { qty: Math.max(1, l.qty - 1) })} aria-label="One less">−</button>
-                            <input value={l.qty} onChange={(e) => updateLine(l.key, { qty: Math.max(1, Math.min(num(e.target.value) || 1, 999)) })} inputMode="numeric" aria-label="Quantity" />
-                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.min(999, l.qty + 1) })} aria-label="One more">+</button>
+                            <input value={l.qty} onChange={(e) => updateLine(l.key, { qty: Math.max(1, Math.min(num(e.target.value) || 1, 999, l.open ? 999 : Number(l.stock) - onBill(l.variantId) + l.qty)) })} inputMode="numeric" aria-label="Quantity" />
+                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.min(999, l.qty + 1) })} aria-label="One more" disabled={!l.open && onBill(l.variantId) >= Number(l.stock)}>+</button>
                           </div>
                           <DiscountEditor key={`d-${l.key}`} title="Line discount" value={l.discount} onSave={(d) => { updateLine(l.key, { discount: d }); setEditing(null); focusScan(); }} onCancel={() => { setEditing(null); focusScan(); }} />
                           <button type="button" className="btn danger small" onClick={() => removeLine(l.key)}>Remove item</button>
@@ -488,7 +502,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
                           <div className="pos-qty pos-qty-inline">
                             <button type="button" onClick={() => (l.qty > 1 ? updateLine(l.key, { qty: l.qty - 1 }) : removeLine(l.key))} aria-label={l.qty > 1 ? 'One less' : 'Remove item'} title={l.qty > 1 ? 'One less' : 'Remove'}>−</button>
                             <span className="num">{l.qty}</span>
-                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.min(999, l.qty + 1) })} aria-label="One more">+</button>
+                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.min(999, l.qty + 1) })} aria-label="One more" disabled={!l.open && onBill(l.variantId) >= Number(l.stock)} title={!l.open && onBill(l.variantId) >= Number(l.stock) ? `Only ${l.stock} in stock` : 'One more'}>+</button>
                           </div>
                         </td>
                         <td className="right num">{rs(l.unitPrice)}</td>
