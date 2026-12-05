@@ -51,6 +51,7 @@ export default async function GrnPage({ params, searchParams }) {
           <p>{g.supplier} · invoice {g.invoice_no}{g.invoice_date ? ` of ${dateOnly(g.invoice_date)}` : ''} · arrived {dateOnly(g.received_date)}{g.note ? ` · ${g.note}` : ''}</p>
         </div>
         <div className="actions no-print">
+          {g.status === 'POSTED' && Number(t.received_qty) > 0 && <a className="btn" href={`/pos/labels/grn/${id}`} target="_blank" rel="noopener">Print price labels ({t.received_qty})</a>}
           <PrintButton />
           {t.short_qty > 0 && !isDraft && <Link className="btn ghost" href={`/admin/grn/${id}/claim`}>Shortage claim</Link>}
           <Link className="btn ghost" href="/admin/grn">Back</Link>
