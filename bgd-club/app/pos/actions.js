@@ -12,7 +12,7 @@ import { requestPointsCode, verifyPointsCode, sendPointsSms } from '@/lib/points
 import { PAY_METHODS } from '@/lib/pos-calc';
 import { signForQz } from '@/lib/qz-sign';
 import {
-  PosRefused, findForTill, cleanSku, completeSale, returnSale, openShift, openShiftFor, addCashMove, closeShift, logDrawerOpen,
+  PosRefused, findForTill, cleanSku, completeSale, returnSale, openShift, openShiftFor, addCashMove, closeShift, logDrawerOpen, linkBarcode,
 } from '@/lib/pos';
 
 const money = (v) => Math.round(Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0);
@@ -100,6 +100,20 @@ export async function tillComplete(cart) {
   if (r.purchaseId) after(() => sendPointsSms(r.purchaseId, user.id));
   if (r.memberId) revalidatePath(`/admin/members/${r.memberId}`);
   return { ok: true, ...r, member: r.memberId ? await tillMember(r.memberId) : null };
+}
+
+/* ---------- Linking a tag's barcode ---------- */
+// A tag the catalogue does not know: the cashier finds the item once and its barcode is saved on it.
+export async function tillLinkBarcode(variantId, code) {
+  const user = await requireUser();
+  try {
+    const v = await linkBarcode({ variantId, code, userId: user.id });
+    await logActivity(user.id, 'product.barcode_linked', `${v.label}: barcode ${String(code).trim()}`);
+    return { ok: true, variant: v };
+  } catch (e) {
+    if (e instanceof PosRefused) return { error: e.message };
+    throw e;
+  }
 }
 
 /* ---------- Returns ---------- */

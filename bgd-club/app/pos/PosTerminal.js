@@ -7,7 +7,7 @@ import { rs, pts } from '@/lib/format';
 import { useCustomerScreen, customerScreenEnabled, openCustomerScreen } from '../register/displayChannel';
 import CustomerScreenControls from '../register/CustomerScreenControls';
 import { connectQz, kickDrawer } from './qz';
-import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete, tillOpenDrawer } from './actions';
+import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete, tillOpenDrawer, tillLinkBarcode } from './actions';
 
 // The till. One box takes everything the cashier scans or types: an item's barcode or SKU adds it, a member
 // ticket or mobile number puts the member on the bill. "3*" before a code adds three. The bill is kept in this
@@ -390,6 +390,18 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
             )}
             {results.openSku && (
               <OpenSkuForm key={results.openSku} sku={results.openSku} qty={results.qty} first={!results.matches?.length && !results.members?.length} onAdd={addOpen} onRescan={runScan} />
+            )}
+            {results.openSku && (
+              <LinkBarcode
+                key={`link-${results.openSku}`}
+                code={results.text || results.openSku}
+                onLinked={(v) => {
+                  addVariant(v, results.qty);
+                  setResults(null);
+                  flash(`Barcode saved on ${v.label}. That tag scans from now on.`, 'ok');
+                  focusScan();
+                }}
+              />
             )}
             {results.registerPhone && <p className="small"><Link href={`/register?phone=${encodeURIComponent(results.registerPhone)}`}>Register this customer</Link> (the bill stays here).</p>}
             <button type="button" className="btn ghost small" onClick={() => { setResults(null); focusScan(); }}>Close</button>
@@ -774,6 +786,56 @@ function DrawerDialog({ qzOk, onClose }) {
         {err && <p className="reg-error" role="alert">{err}</p>}
         <div className="pos-pay-foot"><span /><span /><button type="submit" className="reg-next" disabled={busy || !reason.trim()}>{busy ? 'Opening' : 'Open drawer'}</button></div>
       </form>
+    </div>
+  );
+}
+
+// A tag the catalogue does not know (D Samson tags came without barcodes): find the item once and the scanned
+// barcode is saved on it, so the same tag scans straight onto the bill from then on.
+function LinkBarcode({ code, onLinked }) {
+  const [query, setQuery] = useState('');
+  const [items, setItems] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  async function find(e) {
+    e.preventDefault();
+    if (!query.trim() || busy) return;
+    setBusy(true);
+    setErr('');
+    const r = await tillSearch(query.trim()).catch(() => ({ matches: [] }));
+    setBusy(false);
+    const list = r.exact ? [r.exact] : (r.matches || []);
+    setItems(list);
+    if (!list.length) setErr(`Nothing in the catalogue for "${query.trim()}". Try the code on the tag (for example BS0013) or the name.`);
+  }
+  async function link(v) {
+    setBusy(true);
+    setErr('');
+    const r = await tillLinkBarcode(v.id, code).catch(() => ({ error: 'The console could not be reached. Try again.' }));
+    setBusy(false);
+    if (r.error) { setErr(r.error); return; }
+    onLinked(r.variant);
+  }
+  return (
+    <div className="pos-link">
+      <p className="pos-results-head">Is it one of our items? Find it to save this barcode on it</p>
+      <form className="pos-row" onSubmit={find}>
+        <label className="reg-field"><span>Code on the tag, or name</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="BS0013, HL1543, ARROW…" autoComplete="off" /></label>
+        <button type="submit" className="btn ghost" disabled={busy || !query.trim()}>{busy ? 'Finding' : 'Find'}</button>
+      </form>
+      {items?.length > 0 && (
+        <ul>
+          {items.map((v) => (
+            <li key={v.id}>
+              <button type="button" onClick={() => link(v)} disabled={busy}>
+                <span><b>{v.label}</b><small>{v.sku}{v.brand ? ` · ${v.brand}` : ''} · {v.stock} in stock{v.barcode ? ` · has barcode ${v.barcode}` : ''}</small></span>
+                <span className="num">{rs(v.price)} · Link</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {err && <p className="reg-error" role="alert">{err}</p>}
     </div>
   );
 }

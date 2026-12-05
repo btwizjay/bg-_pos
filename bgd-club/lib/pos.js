@@ -178,6 +178,15 @@ export async function findForTill(text) {
     [t]
   );
   if (exact[0]) return { exact: tillVariant(exact[0]), matches: [] };
+  // The same code written without its dash or spaces (a tag printing BS001302 for BS0013-02).
+  const bare = t.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (bare.length >= 6) {
+    const { rows: loose } = await q(
+      `${VARIANT_SELECT} WHERE regexp_replace(lower(v.sku), '[^a-z0-9]', '', 'g') = $1 AND v.active AND p.active LIMIT 2`,
+      [bare]
+    );
+    if (loose.length === 1) return { exact: tillVariant(loose[0]), matches: [] };
+  }
   // A shop barcode from one of our own price tags.
   const tagId = variantIdFromShopCode(t);
   if (tagId) {
@@ -599,4 +608,25 @@ export async function logDrawerOpen({ userId, reason }) {
   if (!shift) throw new PosRefused('Open your shift first.');
   await q('INSERT INTO drawer_opens (shift_id, reason, created_by) VALUES ($1,$2,$3)', [shift.id, String(reason || '').trim().slice(0, 120), userId]);
   return shift.id;
+}
+
+// Links a barcode scanned off a tag to the catalogue item it belongs to, so that tag scans from then on.
+// Returns the item as the till needs it. Throws PosRefused with a message for the cashier.
+export async function linkBarcode({ variantId, code, userId }) {
+  const c = String(code || '').trim();
+  if (!/^[\x21-\x7E]{3,60}$/.test(c)) throw new PosRefused('That does not look like a barcode. Scan the tag again.');
+  const { rows } = await q(`${VARIANT_SELECT} WHERE v.id = $1`, [Number(variantId)]);
+  const v = rows[0];
+  if (!v) throw new PosRefused('That item no longer exists.');
+  if (v.barcode && v.barcode !== c) throw new PosRefused(`${variantLabel(v)} already has barcode ${v.barcode}. The owner can change it on the product page.`);
+  try {
+    await q('UPDATE product_variants SET barcode = $1 WHERE id = $2', [c, v.id]);
+  } catch (e) {
+    if (e.code === '23505') {
+      const { rows: other } = await q(`${VARIANT_SELECT} WHERE v.barcode = $1`, [c]);
+      throw new PosRefused(`Barcode ${c} is already on ${other[0] ? variantLabel(other[0]) : 'another item'}.`);
+    }
+    throw e;
+  }
+  return tillVariant({ ...v, barcode: c });
 }
