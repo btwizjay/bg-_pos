@@ -1,6 +1,6 @@
 import { q, tx } from './db';
 import { memberNo, rs, pts } from './format';
-import { priceBill, settle, receiptNo, variantLabel, cardLabel, CARD_TYPES } from './pos-calc';
+import { priceBill, settle, receiptNo, variantLabel, cardLabel, CARD_TYPES, variantIdFromShopCode } from './pos-calc';
 import { recordPurchase, refreshSpend, PurchaseRefused } from './members';
 import { recomputeMember } from './tiers';
 import { refreshPoints, spendVerifiedCode, PointsRefused } from './points';
@@ -178,6 +178,12 @@ export async function findForTill(text) {
     [t]
   );
   if (exact[0]) return { exact: tillVariant(exact[0]), matches: [] };
+  // A shop barcode from one of our own price tags.
+  const tagId = variantIdFromShopCode(t);
+  if (tagId) {
+    const { rows: tagged } = await q(`${VARIANT_SELECT} WHERE v.id = $1 AND v.active AND p.active`, [tagId]);
+    if (tagged[0]) return { exact: tillVariant(tagged[0]), matches: [] };
+  }
   if (t.length < 2) return { exact: null, matches: [] };
   const { rows } = await q(
     `${VARIANT_SELECT} WHERE v.active AND p.active AND (p.name ILIKE $1 OR p.brand ILIKE $1 OR v.sku ILIKE $1 OR v.barcode ILIKE $1 OR p.category ILIKE $1)

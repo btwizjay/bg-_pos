@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { q } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { rs, dateTime } from '@/lib/format';
-import { receiptNo } from '@/lib/pos-calc';
+import { receiptNo, tagCode } from '@/lib/pos-calc';
 import { grnNo } from '@/lib/grn';
 import { saveProduct, saveVariant, changeStock, deleteProduct } from '../actions';
 import Flash from '../../Flash';
@@ -71,7 +71,7 @@ export default async function Product({ params, searchParams }) {
               <div className="var-head">
                 <b>{[v.size, v.colour].filter(Boolean).join(' · ') || 'One size'}</b>
                 <span className="num">{v.sku}</span>
-                <span className="num muted">{v.barcode || 'No barcode'}</span>
+                <span className="num muted">{v.barcode || 'No maker barcode'}{tagCode(v) !== v.barcode && <> · tag {tagCode(v)}</>}</span>
                 <span className="num">{rs(v.price ?? p.price)}{v.price !== null && <small className="muted"> own price</small>}</span>
                 <span className={`num var-stock${v.stock <= 0 ? ' refund' : ''}`}>{v.stock} in stock</span>
                 {!v.active && <span className="pill">Off sale</span>}

@@ -98,3 +98,29 @@ export function parseReceiptNo(text) {
 export function variantLabel(v) {
   return [v.name, v.size, v.colour].filter(Boolean).join(' · ');
 }
+
+// Shop barcodes. Every variant has one, worked out from its id: 2, the id in 10 digits, and a check digit,
+// for example 200000004235. It is a valid in-store UPC-A number (prefix 2 is reserved for a shop's own
+// codes, so it never clashes with a maker's barcode) and prints as a short, thick barcode at 203 dpi.
+function upcCheck(eleven) {
+  let sum = 0;
+  for (let i = 0; i < 11; i++) sum += Number(eleven[i]) * (i % 2 === 0 ? 3 : 1);
+  return String((10 - (sum % 10)) % 10);
+}
+export function shopCode(variantId) {
+  const body = `2${String(variantId).padStart(10, '0')}`;
+  return body + upcCheck(body);
+}
+// The variant id in a shop barcode, or null if `code` is not one (wrong shape or check digit).
+export function variantIdFromShopCode(code) {
+  const c = String(code || '').trim();
+  if (!/^2\d{11}$/.test(c) || upcCheck(c.slice(0, 11)) !== c[11]) return null;
+  const id = Number(c.slice(1, 11));
+  return id > 0 ? id : null;
+}
+// The code a price tag carries: the maker's barcode when it is all digits (a UPC or EAN prints compactly),
+// otherwise the shop barcode.
+export function tagCode(v) {
+  const b = String(v?.barcode || '');
+  return /^\d{8,14}$/.test(b) && b.length % 2 === 0 ? b : shopCode(v.id);
+}

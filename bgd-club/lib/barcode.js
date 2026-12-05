@@ -52,3 +52,33 @@ export function code128Svg(text) {
   const total = x + 10;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} 40" preserveAspectRatio="none" shape-rendering="crispEdges" role="img" aria-label="Barcode ${String(text).replace(/[<>&"]/g, '')}"><rect width="${total}" height="40" fill="#fff"/><g fill="#000">${rects}</g></svg>`;
 }
+
+// Bar and space widths of the whole symbol (start to stop, no quiet zones), as a string of module counts.
+export function code128Widths(text) {
+  const values = code128Values(text);
+  return values ? values.map((v) => P[v]).join('') + STOP : '';
+}
+
+// A barcode sized for a thermal printer: every module a whole number of printer dots, so each bar prints at
+// exactly its width (a bar of 1.5 dots would print as 1 or 2 and scanners misread it). Uses as many dots per
+// module as fit in `targetMm`; a long code that does not fit at even one dot per module may grow to `maxMm`.
+// No quiet zones: the label's white margin around it serves. Returns { svg, widthMm, dots } or null.
+export function code128ForPrinter(text, { dpi = 203, targetMm = 27, maxMm = 34, heightMm = 8 } = {}) {
+  const widths = code128Widths(text);
+  if (!widths) return null;
+  const modules = [...widths].reduce((a, w) => a + Number(w), 0);
+  const dotMm = 25.4 / dpi;
+  const perModule = Math.max(1, Math.floor(targetMm / dotMm / modules));
+  const dots = modules * perModule;
+  if (dots * dotMm > maxMm + 1e-9) return null;
+  let x = 0;
+  let rects = '';
+  for (let i = 0; i < widths.length; i++) {
+    const w = Number(widths[i]) * perModule;
+    if (i % 2 === 0) rects += `<rect x="${x}" y="0" width="${w}" height="1"/>`;
+    x += w;
+  }
+  const widthMm = dots * dotMm;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm.toFixed(4)}mm" height="${heightMm}mm" viewBox="0 0 ${dots} 1" preserveAspectRatio="none" shape-rendering="crispEdges" role="img" aria-label="Barcode ${String(text).replace(/[<>&"]/g, '')}"><g fill="#000">${rects}</g></svg>`;
+  return { svg, widthMm, dots, perModule };
+}

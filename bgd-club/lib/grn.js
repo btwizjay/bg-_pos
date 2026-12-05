@@ -1,3 +1,4 @@
+import { variantIdFromShopCode } from './pos-calc';
 import { q, tx } from './db';
 import { makeSku, moveStock } from './pos';
 import { parseCsv } from './products';
@@ -99,6 +100,12 @@ async function findVariant(db, l) {
   for (const c of codes) {
     const { rows } = await db.query('SELECT id FROM product_variants WHERE lower(sku) = lower($1) OR barcode = $1 LIMIT 1', [c]);
     if (rows[0]) return rows[0].id;
+    // A shop barcode scanned off one of our own tags.
+    const tagId = variantIdFromShopCode(c);
+    if (tagId) {
+      const { rows: tagged } = await db.query('SELECT id FROM product_variants WHERE id = $1', [tagId]);
+      if (tagged[0]) return tagged[0].id;
+    }
   }
   return null;
 }

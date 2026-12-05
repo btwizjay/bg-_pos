@@ -15,6 +15,7 @@ export default async function Products({ searchParams }) {
   const f = {
     q: String(sp.q || '').trim().slice(0, 80),
     category: String(sp.category || '').slice(0, 60),
+    brand: String(sp.brand || '').slice(0, 60),
     stock: ['low', 'out', 'off'].includes(sp.stock) ? sp.stock : '',
   };
   const page = Math.max(1, Number(sp.page) || 1);
@@ -25,6 +26,7 @@ export default async function Products({ searchParams }) {
     where.push(`(p.name ILIKE $${params.length} OR p.brand ILIKE $${params.length} OR EXISTS (SELECT 1 FROM product_variants x WHERE x.product_id = p.id AND (x.sku ILIKE $${params.length} OR x.barcode ILIKE $${params.length})))`);
   }
   if (f.category) { params.push(f.category); where.push(`p.category = $${params.length}`); }
+  if (f.brand) { params.push(f.brand); where.push(`p.brand = $${params.length}`); }
   if (f.stock === 'off') where.push('NOT p.active');
   else where.push('p.active');
   const having = f.stock === 'out' ? 'HAVING COALESCE(sum(v.stock) FILTER (WHERE v.active), 0) <= 0'
@@ -32,7 +34,7 @@ export default async function Products({ searchParams }) {
   const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const base = `FROM products p LEFT JOIN product_variants v ON v.product_id = p.id ${w} GROUP BY p.id ${having}`;
 
-  const [{ rows: count }, { rows }, { rows: cats }, { rows: k }] = await Promise.all([
+  const [{ rows: count }, { rows }, { rows: cats }, { rows: k }, { rows: brands }] = await Promise.all([
     q(`SELECT count(*)::int AS n FROM (SELECT p.id ${base}) x`, params),
     q(`SELECT p.*, count(v.id) FILTER (WHERE v.active)::int AS variants, COALESCE(sum(v.stock) FILTER (WHERE v.active), 0)::int AS stock,
          min(COALESCE(v.price, p.price)) FILTER (WHERE v.active) AS min_price, max(COALESCE(v.price, p.price)) FILTER (WHERE v.active) AS max_price
@@ -42,9 +44,11 @@ export default async function Products({ searchParams }) {
          COALESCE(sum(v.stock * p.cost) FILTER (WHERE p.active AND v.active AND v.stock > 0), 0)::bigint AS at_cost,
          count(v.id) FILTER (WHERE p.active AND v.active AND v.stock <= 0)::int AS out
        FROM products p LEFT JOIN product_variants v ON v.product_id = p.id`),
+    q("SELECT DISTINCT brand FROM products WHERE brand <> '' ORDER BY brand"),
   ]);
   const pages = Math.max(1, Math.ceil(count[0].n / PAGE));
-  const active = Boolean(f.q || f.category || f.stock);
+  const active = Boolean(f.q || f.category || f.stock || f.brand);
+  const labelQs = new URLSearchParams(Object.entries({ q: f.q, brand: f.brand, category: f.category }).filter(([, v]) => v)).toString();
   const qs = (p) => {
     const u = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
     if (p > 1) u.set('page', String(p));
@@ -78,6 +82,10 @@ export default async function Products({ searchParams }) {
           <option value="">All categories</option>
           {cats.map((c) => <option key={c.category} value={c.category}>{c.category}</option>)}
         </select>
+        <select name="brand" defaultValue={f.brand} aria-label="Brand">
+          <option value="">All brands</option>
+          {brands.map((b) => <option key={b.brand} value={b.brand}>{b.brand}</option>)}
+        </select>
         <select name="stock" defaultValue={f.stock} aria-label="Stock">
           <option value="">On sale</option>
           <option value="low">2 or fewer of a variant</option>
@@ -86,6 +94,7 @@ export default async function Products({ searchParams }) {
         </select>
         <button className="btn" type="submit">Filter</button>
         {active && <Link className="btn ghost" href="/admin/products">Clear</Link>}
+        <a className="btn ghost" href={`/pos/labels/stock${labelQs ? `?${labelQs}` : ''}`} target="_blank" rel="noopener">Print labels{active ? ' for these' : ' for all stock'}</a>
       </form>
       <div className="table-scroll">
         <table className="t">

@@ -1,6 +1,7 @@
 import { notFound, redirect } from 'next/navigation';
 import { q } from '@/lib/db';
 import { getUser } from '@/lib/auth';
+import { tagCode } from '@/lib/pos-calc';
 import { grnNo } from '@/lib/grn';
 import LabelTools from '../../[id]/LabelTools';
 import LabelSheet from '../../LabelSheet';
@@ -25,19 +26,19 @@ export default async function GrnLabels({ params, searchParams }) {
     [id]
   );
   const each = sp.each ? Math.min(Math.max(Number(sp.each) || 1, 1), 50) : null;
-  const kind = sp.kind === 'qr' ? 'qr' : 'bar';
+  const layout = ['receipt', 'receipt-qr'].includes(sp.layout) ? sp.layout : 'zebra';
   const labels = [];
   for (const r of rows) {
     const n = each ?? Math.min(r.received_qty, 200);
     for (let i = 0; i < n; i++) {
-      labels.push({ key: `${r.id}-${i}`, name: r.name, variant: [r.size, r.colour].filter(Boolean).join(' · '), price: r.price, code: r.barcode || r.sku });
+      labels.push({ key: `${r.id}-${i}`, name: r.name, variant: [r.size, r.colour].filter(Boolean).join(' · '), price: r.price, code: tagCode({ id: r.variant_id, barcode: r.barcode }), sku: r.sku });
     }
   }
   return (
     <main className="tk-page">
-      <LabelTools base={`/pos/labels/grn/${id}`} each={each} kind={kind} count={labels.length} perUnitLabel={`One per unit received on ${grnNo(id)}`} />
+      <LabelTools base={`/pos/labels/grn/${id}`} each={each} layout={layout} count={labels.length} perUnitLabel={`One per unit received on ${grnNo(id)}`} />
       {g[0].status !== 'POSTED' && <p className="tk-small" style={{ padding: 16 }}>Labels are ready once the GRN is posted.</p>}
-      <LabelSheet labels={labels} kind={kind} />
+      <LabelSheet labels={labels} layout={layout} />
     </main>
   );
 }

@@ -1,5 +1,6 @@
 'use server';
 
+import { variantIdFromShopCode } from '@/lib/pos-calc';
 import { redirect } from 'next/navigation';
 import { q, tx, logActivity } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
@@ -130,7 +131,7 @@ export async function addLine(formData) {
   // An item the catalogue knows takes its details from there; a new one needs its name and selling price.
   const { rows } = await q(
     `SELECT v.sku, v.barcode, v.size, v.colour, p.name, p.brand, p.category FROM product_variants v JOIN products p ON p.id = v.product_id
-     WHERE lower(v.sku) = lower($1) OR v.barcode = $1 LIMIT 1`, [code]);
+     WHERE lower(v.sku) = lower($1) OR v.barcode = $1 OR v.id = $2 ORDER BY (v.id = $2) LIMIT 1`, [code, variantIdFromShopCode(code) || 0]);
   const known = rows[0];
   const line = known
     ? { name: known.name, brand: known.brand, category: known.category, size: known.size, colour: known.colour, sku: known.sku, barcode: known.barcode || '', price: null }
