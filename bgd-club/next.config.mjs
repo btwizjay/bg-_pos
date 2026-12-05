@@ -1,9 +1,10 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
-  // qz-tray (the till's cash drawer) tries an optional add-on, lna, inside a try/catch; it is not needed.
+  // qz-tray (cash drawer, Zebra) tries an optional add-on, lna, inside a try/catch and connects without it when
+  // that fails. The stub fails on load; an empty module (fallback: false) would break every connection.
   webpack(config) {
-    config.resolve.fallback = { ...(config.resolve.fallback || {}), lna: false };
+    config.resolve.alias = { ...(config.resolve.alias || {}), lna: new URL('./lib/lna-stub.js', import.meta.url).pathname };
     return config;
   },
   async headers() {
