@@ -885,14 +885,14 @@ table.t.grn-lines tfoot td { border-top: 2px solid var(--black); background: var
 /* Sales: card takings per machine under the Card row. */
 .t tr.sub-row td { padding-top: 4px; padding-bottom: 4px; color: var(--muted); }
 
-/* The drawer-kick page: on screen a note, on paper as little as the printer allows. */
-@page drawer { size: 80mm 6mm; margin: 0; }
-.drawer-kick { page: drawer; padding: 24px; font-size: 14px; text-align: center; }
+/* The drawer-kick page: on screen a note; on paper one short line, like the top of a receipt (no special
+   page size, so the receipt printer uses its normal paper and cuts after it). */
+.drawer-kick { padding: 24px; font-size: 14px; text-align: center; }
 .drawer-kick-print { display: none; }
 @media print {
   .drawer-kick { padding: 0; }
   .drawer-kick-screen { display: none; }
-  .drawer-kick-print { display: block; margin: 0; font-size: 4px; color: #fff; }
+  .drawer-kick-print { display: block; margin: 0; padding: 1mm 0; font-size: 8pt; text-align: center; }
 }
 
 /* Zebra stickers: 38 x 23 mm, two across with a 3 mm gap; each printed page is one row, 77.5 x 26 mm. */

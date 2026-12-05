@@ -59,7 +59,7 @@ export default function LabelTools({ base, variants = [], each, only, layout, co
       {zebra && <button type="button" onClick={() => setShowNudge((v) => !v)}>Adjust position</button>}
       <button type="button" onClick={() => window.print()}>Print {count} {count === 1 ? 'label' : 'labels'}</button>
       <button type="button" onClick={() => window.close()}>Close</button>
-      {zebra && <p className="label-hint">In the print window choose the <b>Zebra</b>, paper <b>77.5 × 26 mm</b>, margins <b>None</b>, scale <b>100</b>.</p>}
+      {zebra && <p className="label-hint">Print labels from your <b>normal Edge window</b>, not the till window (the till sends every print straight to the receipt printer). In the print window choose the <b>Zebra</b>, paper <b>77.5 × 26 mm</b>, margins <b>None</b>, scale <b>100</b>. No print window appeared? You are in the till window: close it and use normal Edge.</p>}
       {zebra && showNudge && (
         <div className="label-nudge">
           <span>Move the print if it lands off the stickers (kept on this computer):</span>
