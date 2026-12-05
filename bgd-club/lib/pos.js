@@ -208,44 +208,47 @@ export async function findForTill(text) {
   return { exact: null, matches };
 }
 
-// Items for a search or a half-typed word: every word must match the name, brand, code, barcode, category,
-// size or colour (in any order, dashes and spaces ignored), and a code that is nearly right (a wrong or missing
-// size, as LM034906 for LM0349-08) brings up that style's sizes. Closest codes first. Up to `limit` variants.
+// Items for a search or a half-typed word. Every word must match the start of a word in the brand, name, code,
+// barcode, size, colour or category ("ua" finds UA, not QUARTZ; "run" finds RUN, not TRUNK); a word with
+// digits may sit anywhere in a code ("1643" finds HL1643-07). A plural also finds the singular ("shorts"), and
+// a few words find the abbreviations the supplier invoices use. A code that is nearly right (a wrong or
+// missing size, as LM034906 for LM0349-08) brings up that style's sizes. Closest codes first, then the brand
+// typed, then by name. Up to `limit` variants.
+const SEARCH_ALSO = { heusen: ['heu'], bottle: ['wb'], bottles: ['wb'], running: ['run'], tshirt: ['tee'], tshirts: ['tee'] };
+
 export async function searchVariants(text, limit = 24) {
   const t = String(text || '').trim().slice(0, 80);
   if (t.length < 2) return [];
-  const words = t.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 5);
+  const words = t.toLowerCase().split(/\s+/).map((w) => w.replace(/[^a-z0-9]/g, '')).filter(Boolean).slice(0, 5);
+  if (!words.length) return [];
+  const hay = "lower(coalesce(p.brand,'') || ' ' || p.name || ' ' || v.sku || ' ' || coalesce(v.barcode,'') || ' ' || coalesce(v.size,'') || ' ' || coalesce(v.colour,'') || ' ' || coalesce(p.category,''))";
+  const hayBare = `regexp_replace(${hay}, '[^a-z0-9]', '', 'g')`;
   const params = [];
   const wordConds = words.map((w) => {
-    params.push(`%${w}%`);
-    const like = `$${params.length}`;
-    const bareW = w.replace(/[^a-z0-9]/g, '');
-    let bareCond = '';
-    if (bareW.length >= 3) {
-      params.push(`%${bareW}%`);
-      bareCond = ` OR regexp_replace(lower(p.name || ' ' || v.sku), '[^a-z0-9]', '', 'g') LIKE $${params.length}`;
-    }
-    return `(p.name ILIKE ${like} OR p.brand ILIKE ${like} OR v.sku ILIKE ${like} OR v.barcode ILIKE ${like} OR p.category ILIKE ${like} OR v.size ILIKE ${like} OR v.colour ILIKE ${like}${bareCond})`;
+    const forms = new Set([w, ...(SEARCH_ALSO[w] || [])]);
+    if (w.length > 3 && w.endsWith('s')) forms.add(w.slice(0, -1));
+    const ors = [...forms].map((f) => { params.push(`(^|[^a-z0-9])${f}`); return `${hay} ~ $${params.length}`; });
+    if (/\d/.test(w) && w.length >= 3) { params.push(`%${w}%`); ors.push(`${hayBare} LIKE $${params.length}`); }
+    return `(${ors.join(' OR ')})`;
   });
-  const bare = t.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const bare = words.join('');
   const skuBare = "regexp_replace(lower(v.sku), '[^a-z0-9]', '', 'g')";
+  params.push(`${bare}%`);
+  const starts = `$${params.length}`;
   let near = 'FALSE';
-  let rank = '2';
-  if (bare.length >= 2) {
-    params.push(`${bare}%`);
-    const starts = `$${params.length}`;
-    rank = `CASE WHEN ${skuBare} LIKE ${starts} THEN 0 ELSE 2 END`;
-    if (bare.length >= 5 && /\d/.test(bare)) {
-      params.push(`${bare.slice(0, 6)}%`);
-      const style = `$${params.length}`;
-      near = `(${skuBare} LIKE ${starts} OR ${skuBare} LIKE ${style})`;
-      rank = `CASE WHEN ${skuBare} LIKE ${starts} THEN 0 WHEN ${skuBare} LIKE ${style} THEN 1 ELSE 2 END`;
-    }
+  let codeRank = `CASE WHEN ${skuBare} LIKE ${starts} THEN 0 ELSE 2 END`;
+  if (bare.length >= 5 && /\d/.test(bare)) {
+    params.push(`${bare.slice(0, 6)}%`);
+    const style = `$${params.length}`;
+    near = `(${skuBare} LIKE ${starts} OR ${skuBare} LIKE ${style})`;
+    codeRank = `CASE WHEN ${skuBare} LIKE ${starts} THEN 0 WHEN ${skuBare} LIKE ${style} THEN 1 ELSE 2 END`;
   }
+  params.push(`${words[0]}%`);
+  const brandRank = `CASE WHEN lower(coalesce(p.brand,'')) LIKE $${params.length} THEN 0 ELSE 1 END`;
   params.push(limit);
   const { rows } = await q(
     `${VARIANT_SELECT} WHERE v.active AND p.active AND ((${wordConds.join(' AND ')}) OR ${near})
-     ORDER BY ${rank}, p.name, v.id LIMIT $${params.length}`,
+     ORDER BY ${codeRank}, ${brandRank}, (v.stock > 0) DESC, p.name, v.id LIMIT $${params.length}`,
     params
   );
   return rows.map(tillVariant);

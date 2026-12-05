@@ -68,6 +68,9 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
   const [results, setResults] = useState(null);
   const [suggest, setSuggest] = useState([]); // items matching what is typed so far
   const suggestTimer = useRef(null);
+  const findRef = useRef(null);
+  const lastKey = useRef(0);
+  const burst = useRef(false);
   const suggestId = useRef(0);
   const [message, setMessage] = useState(null); // { text, tone: 'err' | 'ok' }
   const [busy, setBusy] = useState(false);
@@ -192,14 +195,38 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
   function typed(value) {
     setScan(value);
     clearTimeout(suggestTimer.current);
+    // A scanner types a whole code in a few milliseconds per key: no suggestions for that, the Enter adds it.
+    const now = performance.now();
+    if (value.length <= 1) burst.current = false;
+    else if (now - lastKey.current < 35) burst.current = true;
+    lastKey.current = now;
     const text = value.trim();
-    if (text.length < 2 || /^\d+\s*[*xX]\s*$/.test(text)) { setSuggest([]); return; }
+    if (burst.current || text.length < 2 || /^\d+\s*[*xX]\s*$/.test(text)) { setSuggest([]); return; }
     const id = ++suggestId.current;
     suggestTimer.current = setTimeout(async () => {
       const r = await tillSuggest(text).catch(() => ({ matches: [] }));
       if (id === suggestId.current) setSuggest(r.matches || []);
     }, 250);
   }
+  // Closes the suggestions and search results, back to the bill.
+  function closeFind() {
+    clearTimeout(suggestTimer.current);
+    suggestId.current += 1;
+    setSuggest([]);
+    setResults(null);
+    focusScan();
+  }
+  // A click anywhere outside the scan box and its lists closes the lists (a price being typed stays open).
+  useEffect(() => {
+    const onDown = (e) => {
+      if (!findRef.current || findRef.current.contains(e.target)) return;
+      setSuggest([]);
+      setResults((r) => (r && (r.openSku || r.unpriced) ? r : null));
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, []);
+
   function pickSuggestion(v) {
     suggestId.current += 1;
     setSuggest([]);
@@ -210,6 +237,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
 
   // What was scanned or typed: an item, a member, or a search. Also used when a barcode lands in a price box.
   async function runScan(raw) {
+    burst.current = false;
     clearTimeout(suggestTimer.current);
     suggestId.current += 1;
     setSuggest([]);
@@ -349,6 +377,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
         if (k.stage === 'pay') k.setStage('cart');
         else if (k.editing) k.setEditing(null);
         else if (k.results) k.setResults(null);
+        setSuggest([]);
         focusScan();
       }
       if (e.key === 'Enter' && k.stage === 'done' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); k.nextSale(); }
@@ -375,52 +404,47 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
       </header>
 
       <section className="pos-left">
-        <form className="pos-scan" onSubmit={onScan}>
-          <input
-            ref={scanRef}
-            value={scan}
-            onChange={(e) => typed(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Escape') setSuggest([]); }}
-            placeholder="Scan an item or member ticket, or type a name, SKU or mobile"
-            autoFocus
-            autoComplete="off"
-            spellCheck={false}
-            disabled={stage !== 'cart'}
-            aria-label="Scan or search"
-          />
-          <button type="submit" className="btn" disabled={busy || stage !== 'cart'}>{busy ? 'Finding' : 'Add'}</button>
-        </form>
+        <div className="pos-find" ref={findRef}>
+          <form className="pos-scan" onSubmit={onScan}>
+            <input
+              ref={scanRef}
+              value={scan}
+              onChange={(e) => typed(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') closeFind(); }}
+              placeholder="Scan an item or member ticket, or type a name, SKU or mobile"
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              disabled={stage !== 'cart'}
+              aria-label="Scan or search"
+            />
+            <button type="submit" className="btn" disabled={busy || stage !== 'cart'}>{busy ? 'Finding' : 'Add'}</button>
+          </form>
 
-        {suggest.length > 0 && !results && stage === 'cart' && (
-          <div className="pos-results pos-suggest">
-            <ul>
-              {suggest.map((v) => (
-                <li key={v.id}>
-                  <button type="button" onClick={() => pickSuggestion(v)}>
-                    <span><b>{v.label}</b><small>{v.sku}{v.brand ? ` · ${v.brand}` : ''} · {v.stock} in stock</small></span>
-                    <span className="num">{rs(v.price)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+          {suggest.length > 0 && !results && stage === 'cart' && (
+            <div className="pos-pop" role="listbox" aria-label="Closest items">
+              <div className="pos-pop-head">
+                <span className="pos-results-head">Closest items</span>
+                <button type="button" className="pos-pop-x" onClick={closeFind}>✕ Close <kbd>Esc</kbd></button>
+              </div>
+              <ul className="pos-cards">
+                {suggest.map((v) => <li key={v.id}><ItemCard v={v} onPick={() => pickSuggestion(v)} /></li>)}
+              </ul>
+            </div>
+          )}
 
-        {message && <p className={`pos-msg ${message.tone}`} role={message.tone === 'err' ? 'alert' : 'status'}>{message.text}</p>}
-
-        {results && (
-          <div className="pos-results">
+          {results && (
+            <div className="pos-pop">
+              <div className="pos-pop-head">
+                <span className="pos-results-head">{results.text ? `“${results.text}”` : 'Search'}</span>
+                <button type="button" className="pos-pop-x" onClick={closeFind}>✕ Close <kbd>Esc</kbd></button>
+              </div>
             {results.matches?.length > 0 && (
               <>
                 <p className="pos-results-head">Items{results.qty > 1 ? `, adding ${results.qty}` : ''}</p>
-                <ul>
+                <ul className="pos-cards">
                   {results.matches.map((v) => (
-                    <li key={v.id}>
-                      <button type="button" onClick={() => { addVariant(v, results.qty); focusScan(); }}>
-                        <span><b>{v.label}</b><small>{v.sku}{v.brand ? ` · ${v.brand}` : ''} · {v.stock} in stock</small></span>
-                        <span className="num">{rs(v.price)}</span>
-                      </button>
-                    </li>
+                    <li key={v.id}><ItemCard v={v} onPick={() => { addVariant(v, results.qty); focusScan(); }} /></li>
                   ))}
                 </ul>
               </>
@@ -461,8 +485,15 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
               />
             )}
             {results.registerPhone && <p className="small"><Link href={`/register?phone=${encodeURIComponent(results.registerPhone)}`}>Register this customer</Link> (the bill stays here).</p>}
-            <button type="button" className="btn ghost small" onClick={() => { setResults(null); focusScan(); }}>Close</button>
-          </div>
+            </div>
+          )}
+        </div>
+
+        {message && (
+          <p className={`pos-msg ${message.tone}`} role={message.tone === 'err' ? 'alert' : 'status'}>
+            {message.text}
+            <button type="button" className="pos-msg-x" onClick={() => flash(null)} aria-label="Dismiss">✕</button>
+          </p>
         )}
 
         <div className="pos-cart">
@@ -902,5 +933,20 @@ function LinkBarcode({ code, onLinked }) {
       )}
       {err && <p className="reg-error" role="alert">{err}</p>}
     </div>
+  );
+}
+
+// One item as a card in the closest-items list and search results: name, size and colour, code, price, stock.
+function ItemCard({ v, onPick }) {
+  const out = Number(v.stock) <= 0;
+  return (
+    <button type="button" className={`pos-card${out ? ' out' : ''}`} onClick={onPick}>
+      <span className="pos-card-name">{v.name || v.label}</span>
+      <span className="pos-card-meta">{[v.size, v.colour].filter(Boolean).join(' · ') || 'One size'}<i>{v.sku}</i></span>
+      <span className="pos-card-foot">
+        <b className="num">{rs(v.price)}</b>
+        <em>{out ? 'No stock' : `${v.stock} in stock`}</em>
+      </span>
+    </button>
   );
 }
