@@ -22,6 +22,10 @@ export default async function StockLabels({ searchParams }) {
   if (f.q) { params.push(`%${f.q}%`); where.push(`(p.name ILIKE $${params.length} OR p.brand ILIKE $${params.length} OR v.sku ILIKE $${params.length} OR v.barcode ILIKE $${params.length})`); }
   if (f.brand) { params.push(f.brand); where.push(`p.brand = $${params.length}`); }
   if (f.category) { params.push(f.category); where.push(`p.category = $${params.length}`); }
+  const { rows: brands } = await q(
+    `SELECT p.brand, sum(v.stock)::int AS pieces FROM product_variants v JOIN products p ON p.id = v.product_id
+     WHERE p.active AND v.active AND v.stock > 0 AND p.brand <> '' GROUP BY p.brand ORDER BY p.brand`
+  );
   const { rows } = await q(
     `SELECT v.id, v.size, v.colour, v.sku, v.barcode, v.stock, COALESCE(v.price, p.price) AS price, p.name
      FROM product_variants v JOIN products p ON p.id = v.product_id WHERE ${where.join(' AND ')} ORDER BY p.brand, p.name, v.id`,
@@ -40,7 +44,7 @@ export default async function StockLabels({ searchParams }) {
   const what = [f.brand, f.category, f.q && `"${f.q}"`].filter(Boolean).join(', ') || 'all stock';
   return (
     <main className="tk-page">
-      <LabelTools labels={labels.map(({ name, variant, price, code, sku }) => ({ name, variant, price: Number(price), code, sku }))} base={base} each={each} layout={layout} count={labels.length} perUnitLabel={`One per unit in stock (${what})`} />
+      <LabelTools brands={brands} brand={f.brand} labels={labels.map(({ name, variant, price, code, sku }) => ({ name, variant, price: Number(price), code, sku }))} base={base} each={each} layout={layout} count={labels.length} perUnitLabel={`One per unit in stock (${what})`} />
       {labels.length >= MAX && <p className="tk-small" style={{ padding: '0 16px' }}>Showing the first {MAX} labels. Choose a brand on the Products page to print the rest.</p>}
       <LabelSheet labels={labels} layout={layout} />
     </main>

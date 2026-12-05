@@ -11,7 +11,7 @@ const DEFAULT_NUDGE = { x: 0, y: 0, gap: 3 };
 // Which labels to print and on what: every variant or one, one per unit (in stock, or received on a GRN) or a
 // set number of each, the Zebra stickers or the receipt printer. For the Zebra, the print can be nudged a
 // little if it lands off the stickers; the nudge is kept on this computer.
-export default function LabelTools({ base, variants = [], each, only, layout, count, labels = [], perUnitLabel = 'One per unit in stock' }) {
+export default function LabelTools({ base, variants = [], each, only, layout, count, labels = [], perUnitLabel = 'One per unit in stock', brands = null, brand = '' }) {
   const router = useRouter();
   const [nudge, setNudge] = useState(DEFAULT_NUDGE);
   const [showNudge, setShowNudge] = useState(false);
@@ -39,6 +39,7 @@ export default function LabelTools({ base, variants = [], each, only, layout, co
     if (next.each) u.set('each', String(next.each));
     if (next.v) u.set('v', String(next.v));
     if (next.layout && next.layout !== 'zebra') u.set('layout', next.layout);
+    if ('brand' in patch) { if (patch.brand) u.set('brand', patch.brand); else u.delete('brand'); }
     router.replace(`${path}${u.size ? `?${u}` : ''}`);
   };
   const isZebra = layout === 'zebra';
@@ -54,6 +55,12 @@ export default function LabelTools({ base, variants = [], each, only, layout, co
   }
   return (
     <div className="tk-tools label-tools">
+      {brands && (
+        <select value={brand} onChange={(e) => go({ brand: e.target.value })} aria-label="Brand">
+          <option value="">All brands</option>
+          {brands.map((b) => <option key={b.brand} value={b.brand}>{b.brand} ({b.pieces})</option>)}
+        </select>
+      )}
       {variants.length > 1 && (
         <select value={only || ''} onChange={(e) => go({ v: e.target.value ? Number(e.target.value) : null })} aria-label="Variant">
           <option value="">Every variant</option>
