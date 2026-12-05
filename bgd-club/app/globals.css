@@ -689,6 +689,12 @@ kbd { font-family: var(--font); font-size: 10px; border: 1px solid currentColor;
 .pos-drawer-box { width: min(520px, 100%); }
 .pos-suggest { margin-top: -6px; }
 .pos-suggest ul { max-height: 340px; overflow-y: auto; }
+.pos-qty-inline { display: inline-flex; align-items: center; gap: 4px; }
+.pos-qty-inline button { width: 30px; height: 30px; border: 1px solid var(--limestone); background: var(--white); border-radius: var(--radius); font-size: 18px; line-height: 1; cursor: pointer; padding: 0; }
+.pos-qty-inline button:hover { border-color: var(--black); }
+.pos-qty-inline span { min-width: 26px; text-align: center; font-weight: 600; }
+.pos-line-x { margin-left: 10px; border: none; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; padding: 0 2px; vertical-align: middle; }
+.pos-line-x:hover { color: var(--red, #B3261E); }
 .pos-link { border-top: 1px solid var(--limestone); margin-top: 10px; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .pos-qz-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #6A645C; margin-left: 8px; vertical-align: middle; }
 .pos-qz-dot.on { background: #4CAF50; }

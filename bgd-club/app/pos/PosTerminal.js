@@ -484,9 +484,17 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
                     </td>
                     {editing !== l.key && (
                       <>
-                        <td className="right num">{l.qty}</td>
+                        <td className="right">
+                          <div className="pos-qty pos-qty-inline">
+                            <button type="button" onClick={() => (l.qty > 1 ? updateLine(l.key, { qty: l.qty - 1 }) : removeLine(l.key))} aria-label={l.qty > 1 ? 'One less' : 'Remove item'} title={l.qty > 1 ? 'One less' : 'Remove'}>−</button>
+                            <span className="num">{l.qty}</span>
+                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.min(999, l.qty + 1) })} aria-label="One more">+</button>
+                          </div>
+                        </td>
                         <td className="right num">{rs(l.unitPrice)}</td>
-                        <td className="right num">{l.ownDiscount > 0 && <s>{rs(l.gross)}</s>}{rs(l.net)}</td>
+                        <td className="right num">{l.ownDiscount > 0 && <s>{rs(l.gross)}</s>}{rs(l.net)}
+                          <button type="button" className="pos-line-x" onClick={() => removeLine(l.key)} aria-label={`Remove ${l.label}`} title="Remove">×</button>
+                        </td>
                       </>
                     )}
                   </tr>
