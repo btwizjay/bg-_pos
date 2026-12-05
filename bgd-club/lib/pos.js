@@ -215,6 +215,8 @@ export async function makeSku(db, productId, size, colour) {
 /* ---------- Bills ---------- */
 
 const money = (v) => Math.max(Math.round(Number(v) || 0), 0);
+// The most a price typed at the till can be (Rs 999,999); the dearest item in the shop is far below it.
+const MAX_TYPED_PRICE = 999999;
 const MAX_CARD_LINES = 4;
 
 // The card and provider lines of a payment: [{ terminalId, amount, cardType, last4, approval }]. The till sends
@@ -279,7 +281,9 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
     const sku = cleanSku(l.sku);
     if (!sku) throw new PosRefused('An item on the bill has no SKU. Remove it and scan it again.');
     const price = Math.round(Number(l.price));
-    if (!Number.isFinite(price) || price < 0 || price > 100000000) throw new PosRefused(`Enter the price for ${sku}.`);
+    if (!Number.isFinite(price) || price < 0) throw new PosRefused(`Enter the price for ${sku}.`);
+    // A price this long is a barcode scanned into the price box, never a real price.
+    if (price > MAX_TYPED_PRICE) throw new PosRefused(`Rs ${price.toLocaleString('en-LK')} for ${sku} looks like a barcode, not a price. Take it off the bill and enter the price from the tag.`);
     const name = String(l.name || '').trim().replace(/\s+/g, ' ').slice(0, 120);
     lines.push({ open: true, sku, unitPrice: price, name: name ? `${name} · ${sku}` : sku, qty, discount });
   }
@@ -306,7 +310,7 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
       if (!v.active || !v.product_active) throw new PosRefused(`${variantLabel(v)} is no longer on sale.`);
       // Imported without a selling price (for example from a supplier invoice): the price comes from the tag.
       if (variantPrice(v) === 0) {
-        if (!l.typed || l.typed <= 0 || l.typed > 100000000) throw new PosRefused(`${variantLabel(v)} has no selling price yet. Enter the price from the tag.`);
+        if (!l.typed || l.typed <= 0 || l.typed > MAX_TYPED_PRICE) throw new PosRefused(`${variantLabel(v)} has no selling price yet. Enter the price from the tag.`);
         l.unitPrice = l.typed;
       }
     }

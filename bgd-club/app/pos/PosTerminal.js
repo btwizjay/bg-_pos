@@ -167,7 +167,11 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
 
   async function onScan(e) {
     e.preventDefault();
-    const raw = scan.trim();
+    await runScan(scan.trim());
+  }
+
+  // What was scanned or typed: an item, a member, or a search. Also used when a barcode lands in a price box.
+  async function runScan(raw) {
     if (!raw || busy) return;
     const mult = /^(\d{1,3})\s*[*xX]\s*(.+)$/.exec(raw);
     const qty = mult ? Math.max(1, Math.min(Number(mult[1]), 999)) : 1;
@@ -380,12 +384,12 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
               </>
             )}
             {results.unpriced && (
-              <OpenSkuForm key={`u-${results.unpriced.id}`} sku={results.unpriced.sku} qty={results.qty} first
+              <OpenSkuForm key={`u-${results.unpriced.id}`} sku={results.unpriced.sku} qty={results.qty} first onRescan={runScan}
                 title={`${results.unpriced.label} has no selling price yet. Enter it from the tag`}
                 onAdd={({ price }) => addVariant(results.unpriced, results.qty, price)} hideName />
             )}
             {results.openSku && (
-              <OpenSkuForm key={results.openSku} sku={results.openSku} qty={results.qty} first={!results.matches?.length && !results.members?.length} onAdd={addOpen} />
+              <OpenSkuForm key={results.openSku} sku={results.openSku} qty={results.qty} first={!results.matches?.length && !results.members?.length} onAdd={addOpen} onRescan={runScan} />
             )}
             {results.registerPhone && <p className="small"><Link href={`/register?phone=${encodeURIComponent(results.registerPhone)}`}>Register this customer</Link> (the bill stays here).</p>}
             <button type="button" className="btn ghost small" onClick={() => { setResults(null); focusScan(); }}>Close</button>
@@ -552,17 +556,33 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
 
 // Sell a code the catalogue does not know: the cashier enters the price from the tag, and a description if
 // they like. Shown first, with the price box ready, when a scan matches nothing.
-function OpenSkuForm({ sku, qty, first, onAdd, title, hideName }) {
+// The most a price typed at the till can be. A longer number is a barcode scanned into the price box.
+const MAX_TYPED_PRICE = 999999;
+
+function OpenSkuForm({ sku, qty, first, onAdd, onRescan, title, hideName }) {
   const [price, setPrice] = useState('');
   const [name, setName] = useState('');
+  const [err, setErr] = useState('');
+  function submit(e) {
+    e.preventDefault();
+    const raw = price.trim();
+    if (raw === '') return;
+    // A scanner "types" a tag's barcode and presses Enter: treat it as the next scan, never as a price.
+    const bare = raw.replace(/^rs\.?\s*/i, '');
+    if (/^\d{7,}$/.test(bare.replace(/[\s,]/g, '')) || /[A-Za-z]/.test(bare)) { setPrice(''); onRescan?.(raw); return; }
+    const value = num(raw);
+    if (value > MAX_TYPED_PRICE) { setErr(`Rs ${value.toLocaleString('en-LK')} is too much for one item. Check the price on the tag.`); return; }
+    onAdd({ sku, price: value, name: name.trim(), qty });
+  }
   return (
-    <form className={`pos-open-sku${first ? ' first' : ''}`} onSubmit={(e) => { e.preventDefault(); if (price.trim() !== '') onAdd({ sku, price: num(price), name: name.trim(), qty }); }}>
+    <form className={`pos-open-sku${first ? ' first' : ''}`} onSubmit={submit}>
       <p className="pos-results-head">{title || (first ? `${sku} is not in the catalogue. Sell it by its SKU` : `Or sell ${sku} by its SKU`)}{qty > 1 ? `, ${qty} of them` : ''}</p>
       <div className="pos-row">
         <label className="reg-field"><span>Price from the tag (Rs)</span><input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="numeric" placeholder="7,990" autoFocus={first} required /></label>
         {!hideName && <label className="reg-field"><span>Description</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional, for example Linen shirt" maxLength={120} /></label>}
         <button type="submit" className="btn" disabled={price.trim() === ''}>Add {sku}</button>
       </div>
+      {err && <p className="reg-error" role="alert">{err}</p>}
     </form>
   );
 }
