@@ -3,7 +3,7 @@ import { code128Widths } from './barcode';
 // Price stickers in ZPL, the Zebra's own language, sent straight to the printer (through QZ Tray) so nothing
 // depends on the browser's page size. 203 dpi = 8 dots per mm. One ZPL label per row of stickers: two 38 x 23 mm
 // stickers side by side, 3 mm apart. The Zebra draws the barcode itself (Code 128, numbers in subset C, 2 dots
-// per module, about 25 mm wide and 8 mm tall) and finds each row by the gap between stickers.
+// per module, about 25 mm wide and 6.5 mm tall) and finds each row by the gap between stickers.
 //
 // labels: [{ name, variant, price, code, sku }], price in rupees. nudge: { x, y, gap } in mm.
 const DOT = 8;
@@ -28,12 +28,12 @@ function sticker(l, x0) {
   const barX = x0 + Math.max(0, Math.round((STICKER_W - modules * module) / 2));
   const under = l.sku && l.sku !== code ? `${code}  ${l.sku}` : code;
   return [
-    `^FO${x0 + PAD},10^A0N,20,18^FB${inner},2,2,L^FH^FD${field(l.name)}^FS`,
-    `^FO${x0 + PAD},56^A0N,30,26^FH^FD${field(rupees(l.price))}^FS`,
+    `^FO${x0 + PAD},20^A0N,20,18^FB${inner},2,2,L^FH^FD${field(l.name)}^FS`,
+    `^FO${x0 + PAD},64^A0N,30,26^FH^FD${field(rupees(l.price))}^FS`,
     // Size and colour to the right of the price, kept short enough never to run into it.
-    l.variant ? `^FO${x0 + PAD + 150},60^A0N,24,18^FB${inner - 150},1,0,R^FH^FD${field(String(l.variant).slice(0, 13))}^FS` : '',
-    `^FO${barX},96^BY${module},3,64^BCN,64,N,N,N^FD${numeric ? '>;' : '>:'}${field(code)}^FS`,
-    `^FO${x0 + PAD},164^A0N,16,14^FB${inner},1,0,C^FH^FD${field(under)}^FS`,
+    l.variant ? `^FO${x0 + PAD + 150},68^A0N,24,18^FB${inner - 150},1,0,R^FH^FD${field(String(l.variant).slice(0, 13))}^FS` : '',
+    `^FO${barX},102^BY${module},3,52^BCN,52,N,N,N^FD${numeric ? '>;' : '>:'}${field(code)}^FS`,
+    `^FO${x0 + PAD},158^A0N,16,14^FB${inner},1,0,C^FH^FD${field(under)}^FS`,
   ].filter(Boolean).join('\n');
 }
 
