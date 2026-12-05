@@ -65,3 +65,33 @@ export async function kickDrawer() {
     return false;
   }
 }
+
+// ---------- Zebra price stickers ----------
+let zebraName = null;
+
+// Finds the Zebra label printer through QZ Tray. Resolves to its name, or null.
+export async function findZebra() {
+  if (zebraName) return zebraName;
+  try {
+    const qz = await load();
+    if (!qz.websocket.isActive()) await qz.websocket.connect({ retries: 1, delay: 1 });
+    const all = await qz.printers.find();
+    const list = Array.isArray(all) ? all : [all];
+    zebraName = list.find((n) => /zebra|zdesigner|zd ?888|\bzd\d{3}/i.test(n)) || null;
+  } catch {
+    zebraName = null;
+  }
+  return zebraName;
+}
+
+// Sends ZPL straight to the Zebra. Resolves to { ok } or { error }.
+export async function printZpl(zpl) {
+  const name = await findZebra();
+  if (!name) return { error: 'QZ Tray could not find the Zebra. Check the QZ icon by the clock and that the Zebra is on and plugged in.' };
+  try {
+    await qzLib.print(qzLib.configs.create(name), [{ type: 'raw', format: 'command', flavor: 'plain', data: zpl }]);
+    return { ok: true, printer: name };
+  } catch (e) {
+    return { error: `The Zebra did not take the job: ${e?.message || e}` };
+  }
+}

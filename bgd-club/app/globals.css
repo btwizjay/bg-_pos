@@ -913,6 +913,8 @@ table.t.grn-lines tfoot td { border-top: 2px solid var(--black); background: var
 .zbars svg { display: block; flex: none; }
 .zcode { font-size: 5.5pt; text-align: center; letter-spacing: .04em; line-height: 1.2; white-space: nowrap; overflow: hidden; margin-top: .3mm !important; }
 .label-hint { flex-basis: 100%; margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.label-hint.bad { color: var(--red, #B3261E); font-weight: 500; }
+.label-tools .label-zebra-btn { background: var(--black, #111); color: #fff; border-color: var(--black, #111); font-weight: 600; }
 .label-nudge { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; padding-top: 6px; }
 .label-nudge input { width: 64px; padding: 4px 6px; border: 1px solid var(--limestone); border-radius: var(--radius); }
 @media print {

@@ -34,7 +34,7 @@ export default async function Labels({ params, searchParams }) {
   }
   return (
     <main className="tk-page">
-      <LabelTools base={`/pos/labels/${id}`} variants={variants.map((v) => ({ id: v.id, label: [v.size, v.colour].filter(Boolean).join(' · ') || v.sku }))} each={each} only={only} layout={layout} count={labels.length} />
+      <LabelTools labels={labels.map(({ name, variant, price, code, sku }) => ({ name, variant, price: Number(price), code, sku }))} base={`/pos/labels/${id}`} variants={variants.map((v) => ({ id: v.id, label: [v.size, v.colour].filter(Boolean).join(' · ') || v.sku }))} each={each} only={only} layout={layout} count={labels.length} />
       <LabelSheet labels={labels} layout={layout} />
     </main>
   );

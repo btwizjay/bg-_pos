@@ -40,7 +40,7 @@ export default async function StockLabels({ searchParams }) {
   const what = [f.brand, f.category, f.q && `"${f.q}"`].filter(Boolean).join(', ') || 'all stock';
   return (
     <main className="tk-page">
-      <LabelTools base={base} each={each} layout={layout} count={labels.length} perUnitLabel={`One per unit in stock (${what})`} />
+      <LabelTools labels={labels.map(({ name, variant, price, code, sku }) => ({ name, variant, price: Number(price), code, sku }))} base={base} each={each} layout={layout} count={labels.length} perUnitLabel={`One per unit in stock (${what})`} />
       {labels.length >= MAX && <p className="tk-small" style={{ padding: '0 16px' }}>Showing the first {MAX} labels. Choose a brand on the Products page to print the rest.</p>}
       <LabelSheet labels={labels} layout={layout} />
     </main>

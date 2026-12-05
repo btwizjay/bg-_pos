@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { stickersZpl } from '@/lib/zpl';
+import { printZpl } from '../../qz';
 
 const NUDGE_KEY = 'bgd-zebra-nudge';
 const DEFAULT_NUDGE = { x: 0, y: 0, gap: 3 };
@@ -9,10 +11,11 @@ const DEFAULT_NUDGE = { x: 0, y: 0, gap: 3 };
 // Which labels to print and on what: every variant or one, one per unit (in stock, or received on a GRN) or a
 // set number of each, the Zebra stickers or the receipt printer. For the Zebra, the print can be nudged a
 // little if it lands off the stickers; the nudge is kept on this computer.
-export default function LabelTools({ base, variants = [], each, only, layout, count, perUnitLabel = 'One per unit in stock' }) {
+export default function LabelTools({ base, variants = [], each, only, layout, count, labels = [], perUnitLabel = 'One per unit in stock' }) {
   const router = useRouter();
   const [nudge, setNudge] = useState(DEFAULT_NUDGE);
   const [showNudge, setShowNudge] = useState(false);
+  const [zebra, setZebra] = useState({ busy: false, msg: '', bad: false });
 
   useEffect(() => {
     try { setNudge({ ...DEFAULT_NUDGE, ...JSON.parse(localStorage.getItem(NUDGE_KEY) || '{}') }); } catch { /* keep the default */ }
@@ -38,7 +41,15 @@ export default function LabelTools({ base, variants = [], each, only, layout, co
     if (next.layout && next.layout !== 'zebra') u.set('layout', next.layout);
     router.replace(`${path}${u.size ? `?${u}` : ''}`);
   };
-  const zebra = layout === 'zebra';
+  const isZebra = layout === 'zebra';
+  // Straight to the Zebra through QZ Tray: no print window, no paper size to choose.
+  async function sendToZebra() {
+    if (!labels.length || zebra.busy) return;
+    if (labels.length > 200 && !window.confirm(`Print ${labels.length} stickers on the Zebra?`)) return;
+    setZebra({ busy: true, msg: 'Sending to the Zebra…', bad: false });
+    const r = await printZpl(stickersZpl(labels, nudge));
+    setZebra(r.ok ? { busy: false, msg: `Sent ${labels.length} ${labels.length === 1 ? 'sticker' : 'stickers'} to ${r.printer}.`, bad: false } : { busy: false, msg: r.error, bad: true });
+  }
   return (
     <div className="tk-tools label-tools">
       {variants.length > 1 && (
@@ -56,11 +67,13 @@ export default function LabelTools({ base, variants = [], each, only, layout, co
         <option value="receipt">Receipt printer, barcode</option>
         <option value="receipt-qr">Receipt printer, QR code</option>
       </select>
-      {zebra && <button type="button" onClick={() => setShowNudge((v) => !v)}>Adjust position</button>}
-      <button type="button" onClick={() => window.print()}>Print {count} {count === 1 ? 'label' : 'labels'}</button>
+      {isZebra && <button type="button" onClick={() => setShowNudge((v) => !v)}>Adjust position</button>}
+      {isZebra && <button type="button" className="label-zebra-btn" onClick={sendToZebra} disabled={zebra.busy || !count}>Print {count} on Zebra</button>}
+      <button type="button" onClick={() => window.print()}>{isZebra ? 'Print with print window' : `Print ${count} ${count === 1 ? 'label' : 'labels'}`}</button>
       <button type="button" onClick={() => window.close()}>Close</button>
-      {zebra && <p className="label-hint">Print labels from your <b>normal Edge window</b>, not the till window (the till sends every print straight to the receipt printer). In the print window choose the <b>Zebra</b>, paper <b>77.5 × 26 mm</b>, margins <b>None</b>, scale <b>100</b>. No print window appeared? You are in the till window: close it and use normal Edge.</p>}
-      {zebra && showNudge && (
+      {zebra.msg && <p className={`label-hint${zebra.bad ? ' bad' : ''}`} role="status">{zebra.msg}</p>}
+      {isZebra && <p className="label-hint"><b>Print on Zebra</b> sends the stickers straight to the Zebra (needs QZ Tray on this computer; works from any window). <b>Print with print window</b> is the old way: only from normal Edge, choosing the Zebra, paper 77.5 × 26 mm, margins None, scale 100.</p>}
+      {isZebra && showNudge && (
         <div className="label-nudge">
           <span>Move the print if it lands off the stickers (kept on this computer):</span>
           <label>Right <input type="number" step="0.5" value={nudge.x} onChange={(e) => setN('x', Number(e.target.value))} /> mm</label>
