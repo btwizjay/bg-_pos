@@ -10,6 +10,7 @@ const ub = await import('../lib/unbranded.js');
 const { signApproval, managerForLogin } = await import('../lib/approval.js');
 const bcrypt = (await import('bcryptjs')).default;
 const { getSettings } = await import('../lib/settings.js');
+const { kindSplit, unbrandedStock } = await import('../lib/reports.js');
 
 if (/neon|supabase|vercel|amazonaws|render\.com/i.test(process.env.DATABASE_URL || '')) {
   throw new Error('These tests write to the database: point DATABASE_URL at the development database.');
@@ -161,4 +162,30 @@ test('branded regression: a branded sale works exactly as before', async () => {
   assert.equal(Number(item.total), 15198);
   assert.equal((await one('SELECT stock FROM product_variants WHERE id = $1', [v.id])).stock, 3);
   assert.equal((await one("SELECT kind FROM stock_moves WHERE variant_id = $1 ORDER BY id DESC LIMIT 1", [v.id])).kind, 'SALE');
+});
+
+test('reports split branded and unbranded lines, quick sales apart; stock report values', async () => {
+  const bp = await one("INSERT INTO products (name, brand, price) VALUES ($1, 'AVI', 1000) RETURNING id", [`Split branded ${tag}`]);
+  const bv = await one("INSERT INTO product_variants (product_id, sku, stock) VALUES ($1, $2, 10) RETURNING id", [bp.id, `SPB-${tag}`]);
+  const uv = await one('SELECT id FROM product_variants WHERE product_id = $1 ORDER BY id LIMIT 1', [style.id]);
+  const token = await signApproval({ purpose: 'quick_sale', approverId: manager.id, categoryId: shirts.id, price: 700, qty: 2 });
+  const r = await sale([{ variantId: bv.id, qty: 2 }, { variantId: uv.id, qty: 1 }, { quick: true, categoryId: shirts.id, price: 700, qty: 2, token }]);
+  const split = Object.fromEntries((await kindSplit('WHERE s.id = $1', [r.saleId])).map((k) => [k.kind, k]));
+  assert.equal(split.BRANDED.sold, 2000);
+  assert.equal(split.UNBRANDED.sold, 4990);
+  assert.equal(split.QUICK.sold, 1400);
+  assert.equal(split.QUICK.unitsOut, 2);
+  // A return of the unbranded line shows as unbranded units back.
+  const items = (await q('SELECT id, item_kind, quick_sale FROM sale_items WHERE sale_id = $1 ORDER BY id', [r.saleId])).rows;
+  const ubItem = items.find((i) => i.item_kind === 'UNBRANDED' && !i.quick_sale);
+  await pos.returnSale({ user: cashier, saleId: r.saleId, items: [{ itemId: ubItem.id, qty: 1 }], method: 'CASH', foundingTierId: settings.founding_tier_id });
+  const after = Object.fromEntries((await kindSplit('WHERE (s.id = $1 OR s.original_sale_id = $1)', [r.saleId])).map((k) => [k.kind, k]));
+  assert.equal(after.UNBRANDED.unitsBack, 1);
+  assert.equal(after.UNBRANDED.net, 0);
+  assert.equal(after.BRANDED.net, 2000);
+  // Stock report: on hand x cost and x price.
+  const rows = (await unbrandedStock()).filter((x) => x.product_id === style.id);
+  const row = rows.find((x) => x.id === uv.id);
+  assert.equal(row.atCost, Math.max(row.stock, 0) * 2500);
+  assert.equal(row.atRetail, Math.max(row.stock, 0) * 4990);
 });

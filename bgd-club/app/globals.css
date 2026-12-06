@@ -978,3 +978,9 @@ table.t.grn-lines tfoot td { border-top: 2px solid var(--black); background: var
 /* Manager approval at the till */
 .pos-approve { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--limestone); padding-top: 10px; margin-top: 4px; }
 .pos-approve .reg-field { margin-bottom: 0; }
+
+.ub-style-row td { background: var(--soft); }
+
+/* Shown only on paper (for example the heading of a printed audit trail). */
+.print-only { display: none; }
+@media print { .print-only { display: block; } }

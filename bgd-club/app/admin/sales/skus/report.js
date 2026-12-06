@@ -8,7 +8,10 @@ export function skuReportFilters(sp, user) {
   const owner = user.role === 'OWNER';
   // Only dates and cashier apply here; staff are held to today.
   const { f, today, where, params, qs } = salesFilters(owner ? { from: sp.from, to: sp.to, by: sp.by } : {});
-  return { view, owner, f, today, where: `${where} AND s.status = 'DONE'`, params, qs: (extra = {}) => qs({ view: view === 'items' ? 'items' : '', ...extra }) };
+  // Branded or unbranded lines only.
+  const items = ['branded', 'unbranded'].includes(sp.items) ? sp.items : '';
+  const kindWhere = items ? ` AND i.item_kind = '${items === 'branded' ? 'BRANDED' : 'UNBRANDED'}'` : '';
+  return { view, owner, f: { ...f, items }, today, where: `${where} AND s.status = 'DONE'${kindWhere}`, params, qs: (extra = {}) => qs({ view: view === 'items' ? 'items' : '', items, ...extra }) };
 }
 
 export async function skuGroups({ where, params }) {
@@ -17,6 +20,7 @@ export async function skuGroups({ where, params }) {
        -- The latest entry that has a description, else the latest entry.
        (array_agg(i.name ORDER BY (i.name <> i.sku) DESC, i.id DESC))[1] AS name,
        bool_or(i.open_sku) AS open,
+       bool_or(i.item_kind = 'UNBRANDED') AS unbranded,
        COALESCE(sum(i.qty) FILTER (WHERE s.kind = 'SALE'), 0)::int AS units_out,
        COALESCE(sum(i.qty) FILTER (WHERE s.kind = 'RETURN'), 0)::int AS units_back,
        count(*) FILTER (WHERE s.kind = 'SALE')::int AS entries,
@@ -33,7 +37,7 @@ export async function skuGroups({ where, params }) {
 
 export async function skuItems({ where, params }) {
   const { rows } = await q(
-    `SELECT i.id, upper(i.sku) AS sku, i.name, i.qty, i.unit_price, i.discount, i.total, i.open_sku,
+    `SELECT i.id, upper(i.sku) AS sku, i.name, i.qty, i.unit_price, i.discount, i.total, i.open_sku, i.item_kind, i.quick_sale,
        s.id AS sale_id, s.kind, s.created_at, s.member_id, u.name AS cashier
      FROM sales s JOIN sale_items i ON i.sale_id = s.id LEFT JOIN users u ON u.id = s.created_by
      ${where} ORDER BY s.created_at, i.id LIMIT 20000`,

@@ -19,20 +19,23 @@ export async function GET(req) {
   const { rows } = await q(
     `SELECT s.*, m.full_name, u.name AS cashier,
        (SELECT sum(qty) FROM sale_items WHERE sale_id = s.id)::int AS units,
-       (SELECT json_object_agg(method, amount) FROM sale_payments WHERE sale_id = s.id) AS pay
+       (SELECT json_object_agg(method, amount) FROM sale_payments WHERE sale_id = s.id) AS pay,
+       (SELECT COALESCE(sum(total) FILTER (WHERE item_kind = 'BRANDED'), 0) FROM sale_items WHERE sale_id = s.id)::bigint AS branded,
+       (SELECT COALESCE(sum(total) FILTER (WHERE item_kind = 'UNBRANDED'), 0) FROM sale_items WHERE sale_id = s.id)::bigint AS unbranded,
+       (SELECT bool_or(quick_sale) FROM sale_items WHERE sale_id = s.id) AS quick
      FROM sales s LEFT JOIN members m ON m.id = s.member_id LEFT JOIN users u ON u.id = s.created_by
      ${where} ORDER BY s.created_at LIMIT 50000`,
     params
   );
   const methods = Object.keys(PAY_METHODS);
-  const head = ['Receipt', 'Type', 'Status', 'Date', 'Original bill', 'Member number', 'Member', 'Items', 'Subtotal', 'Discount', 'Total', 'VAT included', ...methods.map((m) => PAY_METHODS[m]), 'Change', 'Cashier', 'Note'];
+  const head = ['Receipt', 'Type', 'Status', 'Date', 'Original bill', 'Member number', 'Member', 'Items', 'Branded lines', 'Unbranded lines', 'Quick sale', 'Subtotal', 'Discount', 'Total', 'VAT included', ...methods.map((m) => PAY_METHODS[m]), 'Change', 'Cashier', 'Note'];
   const lines = [head.map(esc).join(',')];
   for (const s of rows) {
     const sign = s.kind === 'RETURN' ? -1 : 1;
     lines.push([
       receiptNo(s), s.kind === 'RETURN' ? 'Return' : 'Bill', s.status === 'VOID' ? 'Void' : 'Done', dateTime(s.created_at),
       s.original_sale_id ? receiptNo({ id: s.original_sale_id, kind: 'SALE' }) : '',
-      s.member_id ? memberNo(s.member_id) : '', s.full_name || '', s.units,
+      s.member_id ? memberNo(s.member_id) : '', s.full_name || '', s.units, sign * Number(s.branded), sign * Number(s.unbranded), s.quick ? 'Yes' : '',
       sign * s.subtotal, sign * s.discount, sign * s.total, sign * s.vat,
       ...methods.map((m) => (s.pay?.[m] ? sign * Number(s.pay[m]) : '')),
       s.change_given || '', s.cashier || '', s.note,

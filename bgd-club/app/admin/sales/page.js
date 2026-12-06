@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import Link from 'next/link';
 import { q } from '@/lib/db';
+import { kindSplit, KIND_LABEL } from '@/lib/reports';
 import { requireUser } from '@/lib/auth';
 import { memberNo, dateTime, rs, pts } from '@/lib/format';
 import { receiptNo, PAY_METHODS } from '@/lib/pos-calc';
@@ -46,6 +47,7 @@ export default async function Sales({ searchParams }) {
        ${done} AND p.method = 'CARD' GROUP BY t.id, t.name, t.sort_order ORDER BY t.sort_order NULLS LAST, t.name NULLS LAST`, params),
   ]);
   const K = k[0];
+  const split = await kindSplit(where, params);
   const net = Number(K.sales) - Number(K.returns);
   const pages = Math.max(1, Math.ceil(count[0].n / PAGE));
   const byMethod = (m) => pay.find((r) => r.method === m) || { sales: 0, refunds: 0 };
@@ -74,6 +76,12 @@ export default async function Sales({ searchParams }) {
           <option value="walkin">Walk-in only</option>
           <option value="void">Voided</option>
         </select>
+        <select name="items" defaultValue={f.items} aria-label="Items">
+          <option value="">Branded and unbranded</option>
+          <option value="branded">Bills with branded items</option>
+          <option value="unbranded">Bills with unbranded items</option>
+          <option value="quick">Bills with quick sales</option>
+        </select>
         <select name="method" defaultValue={f.method} aria-label="Payment">
           <option value="">Any payment</option>
           {Object.entries(PAY_METHODS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -91,6 +99,19 @@ export default async function Sales({ searchParams }) {
         <div className="kpi"><div className="l">Returns</div><div className="v num" style={{ fontSize: 22, paddingTop: 6 }}>{rs(K.returns)}</div></div>
         <div className="kpi"><div className="l">Sold to members</div><div className="v num">{Number(K.sales) ? Math.round((Number(K.member_sales) * 100) / Number(K.sales)) : 0}%</div></div>
         {Number(K.vat) > 0 && <div className="kpi"><div className="l">VAT included</div><div className="v num" style={{ fontSize: 22, paddingTop: 6 }}>{rs(K.vat)}</div></div>}
+      </div>
+
+      <div className="card">
+        <h2>Branded / Unbranded</h2>
+        <table className="t">
+          <thead><tr><th>Items</th><th className="right">Units out</th><th className="right">Units back</th><th className="right">Sold</th><th className="right">Refunded</th><th className="right">Net</th></tr></thead>
+          <tbody>
+            {split.map((r) => (
+              <tr key={r.kind}><td>{KIND_LABEL[r.kind]}</td><td className="right num">{r.unitsOut}</td><td className="right num">{r.unitsBack}</td><td className="right num">{rs(r.sold)}</td><td className="right num">{rs(r.refunded)}</td><td className="right num"><b>{rs(r.net)}</b></td></tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="small muted" style={{ marginBottom: 0 }}>By bill line, before any discount on the whole bill. Quick sales are unbranded items sold without a tag, approved by a manager.</p>
       </div>
 
       <div className="grid2">

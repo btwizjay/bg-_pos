@@ -11,6 +11,8 @@ export function salesFilters(sp = {}) {
     by: String(sp.by || '').replace(/\D/g, ''),
     kind: ['sale', 'return', 'void', 'member', 'walkin'].includes(sp.kind) ? sp.kind : '',
     method: ['CASH', 'CARD', 'BANK', 'POINTS'].includes(sp.method) ? sp.method : '',
+    // Bills with branded items, unbranded items, or quick sales.
+    items: ['branded', 'unbranded', 'quick'].includes(sp.items) ? sp.items : '',
   };
   const where = [];
   const params = [];
@@ -23,6 +25,9 @@ export function salesFilters(sp = {}) {
   if (f.kind === 'void') where.push("s.status = 'VOID'");
   if (f.kind === 'member') where.push('s.member_id IS NOT NULL');
   if (f.kind === 'walkin') where.push('s.member_id IS NULL');
+  if (f.items === 'branded') where.push("EXISTS (SELECT 1 FROM sale_items y WHERE y.sale_id = s.id AND y.item_kind = 'BRANDED')");
+  if (f.items === 'unbranded') where.push("EXISTS (SELECT 1 FROM sale_items y WHERE y.sale_id = s.id AND y.item_kind = 'UNBRANDED')");
+  if (f.items === 'quick') where.push('EXISTS (SELECT 1 FROM sale_items y WHERE y.sale_id = s.id AND y.quick_sale)');
   if (f.method) { params.push(f.method); where.push(`EXISTS (SELECT 1 FROM sale_payments x WHERE x.sale_id = s.id AND x.method = $${params.length})`); }
   const qs = (extra = {}) => {
     const u = new URLSearchParams(Object.entries({ ...f, ...extra }).filter(([, v]) => v));

@@ -16,6 +16,7 @@ export default async function Products({ searchParams }) {
     q: String(sp.q || '').trim().slice(0, 80),
     category: String(sp.category || '').slice(0, 60),
     brand: String(sp.brand || '').slice(0, 60),
+    type: ['BRANDED', 'UNBRANDED'].includes(sp.type) ? sp.type : '',
     stock: ['low', 'out', 'off', 'note'].includes(sp.stock) ? sp.stock : '',
   };
   const page = Math.max(1, Number(sp.page) || 1);
@@ -27,6 +28,7 @@ export default async function Products({ searchParams }) {
   }
   if (f.category) { params.push(f.category); where.push(`p.category = $${params.length}`); }
   if (f.brand) { params.push(f.brand); where.push(`p.brand = $${params.length}`); }
+  if (f.type) { params.push(f.type); where.push(`p.kind = $${params.length}`); }
   if (f.stock === 'note') where.push("p.note <> ''");
   if (f.stock === 'off') where.push('NOT p.active');
   else where.push('p.active');
@@ -48,7 +50,7 @@ export default async function Products({ searchParams }) {
     q("SELECT DISTINCT brand FROM products WHERE brand <> '' ORDER BY brand"),
   ]);
   const pages = Math.max(1, Math.ceil(count[0].n / PAGE));
-  const active = Boolean(f.q || f.category || f.stock || f.brand);
+  const active = Boolean(f.q || f.category || f.stock || f.brand || f.type);
   const labelQs = new URLSearchParams(Object.entries({ q: f.q, brand: f.brand, category: f.category }).filter(([, v]) => v)).toString();
   const qs = (p) => {
     const u = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
@@ -83,6 +85,11 @@ export default async function Products({ searchParams }) {
           <option value="">All categories</option>
           {cats.map((c) => <option key={c.category} value={c.category}>{c.category}</option>)}
         </select>
+        <select name="type" defaultValue={f.type} aria-label="Type">
+          <option value="">Branded and unbranded</option>
+          <option value="BRANDED">Branded</option>
+          <option value="UNBRANDED">Unbranded</option>
+        </select>
         <select name="brand" defaultValue={f.brand} aria-label="Brand">
           <option value="">All brands</option>
           {brands.map((b) => <option key={b.brand} value={b.brand}>{b.brand}</option>)}
@@ -109,7 +116,7 @@ export default async function Products({ searchParams }) {
             )}
             {rows.map((p) => (
               <tr key={p.id}>
-                <td><Link href={`/admin/products/${p.id}`}>{p.name}</Link>{p.brand && <div className="small muted">{p.brand}</div>}{p.note && <div className="product-note-flag">Note: {p.note}</div>}</td>
+                <td><Link href={`/admin/products/${p.id}`}>{p.name}</Link>{p.brand && <div className="small muted">{p.brand}</div>}{p.kind === 'UNBRANDED' && <div className="small muted">Unbranded · style {String(p.style_no).padStart(4, '0')}</div>}{p.note && <div className="product-note-flag">Note: {p.note}</div>}</td>
                 <td>{p.category || <span className="muted">—</span>}</td>
                 <td className="right num">{p.min_price !== null && Number(p.min_price) !== Number(p.max_price) ? `${rs(p.min_price)} – ${rs(p.max_price)}` : rs(p.min_price ?? p.price)}</td>
                 <td className="right num">{p.variants}</td>

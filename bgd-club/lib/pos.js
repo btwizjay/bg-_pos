@@ -5,6 +5,7 @@ import { recordPurchase, refreshSpend, PurchaseRefused } from './members';
 import { recomputeMember } from './tiers';
 import { refreshPoints, spendVerifiedCode, PointsRefused } from './points';
 import { readApproval } from './approval';
+import { kindSplit } from './reports';
 
 // Point of sale rules (see README, "Point of sale"):
 // - The server prices every bill again from the database. The till's own figures are only for display.
@@ -123,6 +124,7 @@ export async function shiftSummary(shiftId, db = { query: q }) {
     returnsTotal: Number(c.returns_total),
     net: Number(c.sales_total) - Number(c.returns_total),
     vat: Number(c.vat),
+    kinds: await kindSplit('WHERE s.shift_id = $1', [shiftId], db),
     machines: machines.map((m) => ({ name: m.name, sales: Number(m.sales), refunds: Number(m.refunds), net: Number(m.sales) - Number(m.refunds), slips: m.slips })),
     drawerOpens: drawer,
     cashIn: Number(mv.cash_in),

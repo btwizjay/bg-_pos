@@ -21,17 +21,17 @@ export async function GET(req) {
   let lines;
   if (r.view === 'items') {
     const rows = await skuItems(r);
-    lines = [['Time', 'Receipt', 'Type', 'SKU', 'Item', 'In catalogue', 'Qty', 'Unit price', 'Discount', 'Line total', 'Member', 'Cashier']];
+    lines = [['Time', 'Receipt', 'Type', 'Branded/Unbranded', 'SKU', 'Item', 'In catalogue', 'Qty', 'Unit price', 'Discount', 'Line total', 'Member', 'Cashier']];
     for (const i of rows) {
       const sign = i.kind === 'RETURN' ? -1 : 1;
-      lines.push([dateTime(i.created_at), receiptNo({ id: i.sale_id, kind: i.kind }), i.kind === 'RETURN' ? 'Return' : 'Sale', i.sku, i.name === i.sku ? '' : i.name,
+      lines.push([dateTime(i.created_at), receiptNo({ id: i.sale_id, kind: i.kind }), i.kind === 'RETURN' ? 'Return' : 'Sale', i.quick_sale ? 'Unbranded (quick sale)' : i.item_kind === 'UNBRANDED' ? 'Unbranded' : 'Branded', i.sku, i.name === i.sku ? '' : i.name,
         i.open_sku ? 'No' : 'Yes', sign * i.qty, i.unit_price, i.discount, sign * Number(i.total), i.member_id ? memberNo(i.member_id) : '', i.cashier || '']);
     }
   } else {
     const rows = await skuGroups(r);
-    lines = [['SKU', 'Item', 'In catalogue', 'Units out', 'Units back', 'Net units out', 'Entries', 'Bills', 'Sold', 'Refunded', 'Net sales', 'First', 'Last']];
+    lines = [['SKU', 'Item', 'Branded/Unbranded', 'In catalogue', 'Units out', 'Units back', 'Net units out', 'Entries', 'Bills', 'Sold', 'Refunded', 'Net sales', 'First', 'Last']];
     for (const g of rows) {
-      lines.push([g.sku, g.name === g.sku ? '' : g.name, g.open ? 'No' : 'Yes', g.units_out, g.units_back, g.units_out - g.units_back, g.entries, g.bills,
+      lines.push([g.sku, g.name === g.sku ? '' : g.name, g.unbranded ? 'Unbranded' : 'Branded', g.open ? 'No' : 'Yes', g.units_out, g.units_back, g.units_out - g.units_back, g.entries, g.bills,
         g.sold, g.refunded, Number(g.sold) - Number(g.refunded), dateTime(g.first_at), dateTime(g.last_at)]);
     }
   }

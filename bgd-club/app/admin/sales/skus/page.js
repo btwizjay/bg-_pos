@@ -55,6 +55,11 @@ export default async function SkuReport({ searchParams }) {
             </select>
           </>
         )}
+        <select name="items" defaultValue={r.f.items} aria-label="Items">
+          <option value="">Branded and unbranded</option>
+          <option value="branded">Branded only</option>
+          <option value="unbranded">Unbranded only</option>
+        </select>
         <button className="btn" type="submit">Show</button>
         {!r.owner && <span className="small muted">Staff see today. The owner can choose other days.</span>}
       </form>

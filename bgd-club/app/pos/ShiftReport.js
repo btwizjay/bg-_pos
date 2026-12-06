@@ -1,5 +1,6 @@
 import { rs, pts, dateTime } from '@/lib/format';
 import { PAY_METHODS } from '@/lib/pos-calc';
+import { KIND_LABEL } from '@/lib/reports';
 
 const timeOnly = (d) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Colombo' });
 
@@ -36,6 +37,16 @@ export default function ShiftReport({ sum }) {
           </p>
         ))}
       </div>
+      {sum.kinds && (
+        <>
+          <p className="tk-head">Branded / Unbranded</p>
+          <div className="tk-rows">
+            {sum.kinds.filter((k) => k.unitsOut || k.unitsBack || k.kind !== 'QUICK').map((k) => (
+              <p key={k.kind}><b>{KIND_LABEL[k.kind]} ({k.unitsOut - k.unitsBack})</b><i /><span>{rs(k.net)}</span></p>
+            ))}
+          </div>
+        </>
+      )}
       {sum.machines?.length > 0 && (
         <>
           <p className="tk-head">Card machines, for settlement</p>
