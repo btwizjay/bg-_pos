@@ -37,10 +37,15 @@ export function safeNext(value) {
   return /^\/(?![/\\])/.test(next) ? next : '/admin';
 }
 
-// role: undefined for any signed-in user, 'OWNER' for owner-only pages and actions.
+// Roles, from most to least: OWNER (everything), MANAGER (unbranded items, stock intake, barcode links,
+// approvals), STAFF (the till).
+export const isManager = (user) => user?.role === 'OWNER' || user?.role === 'MANAGER';
+
+// role: undefined for any signed-in user, 'MANAGER' for managers and owners, 'OWNER' for owner-only pages.
 export async function requireUser(role) {
   const user = await getUser();
   if (!user) redirect('/admin/login');
   if (role === 'OWNER' && user.role !== 'OWNER') redirect('/admin?err=Only+the+owner+can+do+that');
+  if (role === 'MANAGER' && !isManager(user)) redirect('/admin?err=Only+a+manager+can+do+that');
   return user;
 }

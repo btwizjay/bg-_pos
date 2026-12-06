@@ -432,3 +432,68 @@ CREATE INDEX IF NOT EXISTS drawer_opens_shift_idx ON drawer_opens (shift_id);
 
 -- A note on a product for the owner and staff to see later (for example a delivery to check with the supplier).
 ALTER TABLE products ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+
+-- ---------- Unbranded collection ----------
+-- Products are BRANDED (dealer stock with the dealer's barcodes) or UNBRANDED (the shop's own clothing, created
+-- here with in-store barcodes). Every existing product is BRANDED.
+CREATE TABLE IF NOT EXISTS unbranded_categories (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,
+  code       TEXT NOT NULL UNIQUE CHECK (code ~ '^[A-Z]{3}$'),
+  active     BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INT NOT NULL DEFAULT 0
+);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'BRANDED';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'products_kind_check') THEN
+    ALTER TABLE products ADD CONSTRAINT products_kind_check CHECK (kind IN ('BRANDED','UNBRANDED'));
+  END IF;
+END $$;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS style_no INT UNIQUE;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS floor TEXT CHECK (floor IN ('LADIES','MENS'));
+ALTER TABLE products ADD COLUMN IF NOT EXISTS category_id INT REFERENCES unbranded_categories(id) ON DELETE SET NULL;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS photo TEXT;   -- a small JPEG as a data URL
+CREATE INDEX IF NOT EXISTS products_kind_idx ON products (kind);
+CREATE SEQUENCE IF NOT EXISTS unbranded_style_seq;
+CREATE SEQUENCE IF NOT EXISTS unbranded_barcode_seq;
+
+-- Every barcode a variant answers to: its PRIMARY in-store EAN-13 and any ALTERNATE (old-system stickers).
+CREATE TABLE IF NOT EXISTS variant_barcodes (
+  id         SERIAL PRIMARY KEY,
+  variant_id INT NOT NULL REFERENCES product_variants(id) ON DELETE CASCADE,
+  code       TEXT NOT NULL UNIQUE,
+  kind       TEXT NOT NULL CHECK (kind IN ('PRIMARY','ALTERNATE')),
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS variant_barcodes_variant_idx ON variant_barcodes (variant_id);
+
+-- Labels waiting to be printed (after an intake, or queued for a reprint).
+CREATE TABLE IF NOT EXISTS label_queue (
+  id         SERIAL PRIMARY KEY,
+  variant_id INT NOT NULL REFERENCES product_variants(id) ON DELETE CASCADE,
+  qty        INT NOT NULL CHECK (qty > 0),
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  printed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS label_queue_open_idx ON label_queue (created_at) WHERE printed_at IS NULL;
+
+-- Roles: OWNER (everything), MANAGER (items, intake, barcode links, approvals), STAFF (the till).
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('OWNER','MANAGER','STAFF'));
+ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_hash TEXT;   -- approval PIN for managers and owners
+
+-- Opening stock from an intake count.
+ALTER TABLE stock_moves DROP CONSTRAINT IF EXISTS stock_moves_kind_check;
+ALTER TABLE stock_moves ADD CONSTRAINT stock_moves_kind_check CHECK (kind IN ('SALE','RETURN','RECEIVE','ADJUST','VOID','OPENING'));
+
+-- Each bill line remembers whether it was branded or unbranded, and quick sales are flagged.
+ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS item_kind TEXT NOT NULL DEFAULT 'BRANDED' CHECK (item_kind IN ('BRANDED','UNBRANDED'));
+ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS quick_sale BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS approved_by INT REFERENCES users(id) ON DELETE SET NULL;
+
+-- The audit trail can point at what an action was about.
+ALTER TABLE activity_log ADD COLUMN IF NOT EXISTS entity TEXT;
+ALTER TABLE activity_log ADD COLUMN IF NOT EXISTS entity_id INT;
+CREATE INDEX IF NOT EXISTS activity_log_created_idx ON activity_log (created_at DESC);

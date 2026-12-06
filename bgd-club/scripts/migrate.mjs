@@ -56,6 +56,8 @@ try {
     pos_staff_max_discount_pct: '10',
     // Sell even when the console's stock count says none are left (counts are often behind at first).
     pos_allow_negative_stock: 'true',
+    // Unbranded collection: a manager-approved sale of an untagged item by category and price.
+    pos_quick_sale_enabled: 'true',
   };
   for (const [k, v] of Object.entries(defaults)) {
     await client.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO NOTHING', [k, v]);
@@ -79,6 +81,15 @@ try {
     }
     await client.query("INSERT INTO settings (key, value) VALUES ('points_rates_seeded', 'true')");
     console.log('Set points rates for the default tiers.');
+  }
+  // The starting unbranded categories, once (the owner edits them under Unbranded, Categories).
+  const cats = await client.query('SELECT count(*)::int AS n FROM unbranded_categories');
+  if (cats.rows[0].n === 0) {
+    const start = [['Shirts', 'SHT'], ['T-Shirts', 'TSH'], ['Denim', 'DNM'], ['Trousers', 'TRS'], ['Kids', 'KID'], ['Party Wear', 'PTY'], ['Ladies Tops', 'LTP'], ['Accessories', 'ACC']];
+    for (const [i, [name, code]] of start.entries()) {
+      await client.query('INSERT INTO unbranded_categories (name, code, sort_order) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [name, code, i + 1]);
+    }
+    console.log('Added the starting unbranded categories.');
   }
   console.log('Database ready.');
 } finally {
