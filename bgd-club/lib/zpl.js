@@ -33,8 +33,8 @@ function sticker(l, x0) {
       `^FO${x0 + PAD},28^A0N,22,20^FB${inner},1,0,L^FH^FD${field(l.name)}^FS`,
       `^FO${x0 + PAD},56^A0N,30,26^FH^FD${field(rupees(l.price))}^FS`,
       l.variant ? `^FO${x0 + PAD + 150},60^A0N,24,18^FB${inner - 150},1,0,R^FH^FD${field(String(l.variant).slice(0, 13))}^FS` : '',
-      `^FO${barX},94^BY2^BEN,52,N,N^FD${code.slice(0, 12)}^FS`,
-      `^FO${x0 + PAD},152^A0N,20,17^FB${inner},1,0,C^FH^FD${field(under)}^FS`,
+      `^FO${barX},92^BY2^BEN,42,N,N^FD${code.slice(0, 12)}^FS`,
+      `^FO${x0 + PAD},158^A0N,18,12^FB${inner},1,0,C^FH^FD${field(under)}^FS`,
     ].filter(Boolean).join('\n');
   }
   const numeric = /^\d+$/.test(code) && code.length % 2 === 0;

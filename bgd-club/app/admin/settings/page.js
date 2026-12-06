@@ -52,6 +52,7 @@ export default async function Settings({ searchParams }) {
           <div className="form" style={{ marginTop: 14 }}>
             <div className="field"><label htmlFor="pos_receipt_footer">Receipt footer</label><input id="pos_receipt_footer" name="pos_receipt_footer" defaultValue={s.pos_receipt_footer ?? ''} /><div className="hint">For example the exchange policy.</div></div>
             <label className="check"><input type="checkbox" name="pos_allow_negative_stock" defaultChecked={s.pos_allow_negative_stock !== ''} /> Never hold up a sale over stock counts</label>
+            <label className="check"><input type="checkbox" name="pos_quick_sale_enabled" defaultChecked={s.pos_quick_sale_enabled !== '' && s.pos_quick_sale_enabled !== 'false'} /> Allow quick sales (an untagged unbranded item by category and price, approved by a manager, flagged in reports)</label>
             <div className="hint" style={{ marginTop: -8 }}>Keep this on while stock is kept on paper. Every SKU sells freely, any number of times, including SKUs not in the catalogue (the cashier enters the price), and each one is recorded for the SKU report. Turn it off only once the counts in Products are right: then the till refuses to sell more than the count.</div>
           </div>
         </div>

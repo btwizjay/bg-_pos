@@ -395,7 +395,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
         <nav className="pos-links">
           <Link href="/pos/returns">Returns</Link>
           <Link href="/pos/shift">Shift</Link>
-          <Link href="/admin/sales/skus">SKU report</Link>
+          {user.manager && <Link href="/admin/sales/skus">SKU report</Link>}
           <Link href="/register">Register a member</Link>
           <Link href="/admin">Console</Link>
         </nav>
@@ -526,7 +526,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
                       ) : (
                         <button type="button" className="pos-line-btn" onClick={() => setEditing(l.key)}>
                           <b>{l.label}</b>
-                          <small>{l.open ? 'Not in the catalogue' : l.sku}{l.ownDiscount > 0 ? ` · ${discountText(l.discount)} off` : ''}</small>
+                          <small>{l.quick ? 'Quick sale, approved by a manager' : l.open ? 'Not in the catalogue' : l.sku}{l.ownDiscount > 0 ? ` · ${discountText(l.discount)} off` : ''}</small>
                         </button>
                       )}
                     </td>
@@ -536,7 +536,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
                           <div className="pos-qty pos-qty-inline">
                             <button type="button" onClick={() => (l.qty > 1 ? updateLine(l.key, { qty: l.qty - 1 }) : removeLine(l.key))} aria-label={l.qty > 1 ? 'One less' : 'Remove item'} title={l.qty > 1 ? 'One less' : 'Remove'}>−</button>
                             <span className="num">{l.qty}</span>
-                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.min(999, l.qty + 1) })} aria-label="One more" disabled={!l.open && onBill(l.variantId) >= Number(l.stock)} title={!l.open && onBill(l.variantId) >= Number(l.stock) ? `Only ${l.stock} in stock` : 'One more'}>+</button>
+                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.min(999, l.qty + 1) })} aria-label="One more" disabled={l.quick || (!l.open && onBill(l.variantId) >= Number(l.stock))} title={!l.open && onBill(l.variantId) >= Number(l.stock) ? `Only ${l.stock} in stock` : 'One more'}>+</button>
                           </div>
                         </td>
                         <td className="right num">{rs(l.unitPrice)}</td>

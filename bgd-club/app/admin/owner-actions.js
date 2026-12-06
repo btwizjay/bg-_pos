@@ -85,6 +85,7 @@ export async function saveSettings(formData) {
     pos_receipt_footer: clean(formData.get('pos_receipt_footer'), 300),
     pos_staff_max_discount_pct: String(Math.min(money(formData.get('pos_staff_max_discount_pct')), 100)),
     pos_allow_negative_stock: formData.get('pos_allow_negative_stock') === 'on' ? 'true' : '',
+    pos_quick_sale_enabled: formData.get('pos_quick_sale_enabled') === 'on' ? 'true' : '',
   };
   await setSettings(values);
   let extra = '';
