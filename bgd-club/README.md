@@ -115,6 +115,21 @@ The till runs in the same browser as the console, at `/pos` (**Point of sale** i
 
 **Void** (owner, on the bill under **Sales**): for a bill entered by mistake. Stock goes back and the loyalty purchase and points are undone. A bill with returns needs those voided first.
 
+## Unbranded collection
+
+The shop's own clothing (not dealer stock) is sold, stocked and audited here. Products are **BRANDED** (dealer barcodes, unchanged) or **UNBRANDED**.
+
+- **Styles** belong to a category (owner-editable, 3-letter code), have a style number, floor (ladies / men's), price, optional cost and photo, and one variant per size and colour.
+- **Barcodes**: each variant gets a PRIMARY in-store EAN-13 (`29` + 10-digit sequence + check digit, never a maker's number) and can have ALTERNATE barcodes (old-system stickers). SKUs read like `UB-SHT-0042-M-BLK`.
+- **Stock intake** (Unbranded → Stock intake, managers): style, sizes x colours grid, quantities; makes variants, barcodes and OPENING stock moves, and queues labels. **Duplicate style** copies a style for quick entry.
+- **Labels to print**: the queue from intakes and reprints, printed on the Zebra as ZPL through QZ Tray (EAN-13 drawn by the printer, with the store name). Browser print stays as a fallback.
+- **Learn-on-scan**: an unknown sticker at the till can be linked to an unbranded item as an alternate barcode, approved by a manager signing in with their own login; managers can open an intake with the sticker filled in.
+- **Quick sale** (switchable in Settings): an untagged item by category and price, approved by a manager, flagged on the bill and in reports; no stock moves.
+- **Reports**: Branded / Unbranded split and filter on Sales, the shift (Z) report, the SKU report and their CSVs; the unbranded stock report (on hand, sold, value at cost and retail) with CSV; the activity log (audit) with area/date filters, CSV and print-to-PDF.
+- **Roles**: Cashier (STAFF) sells and does returns; Manager adds intake, labels, sticker links, approvals, receiving and the SKU report; Owner everything.
+- **Tests**: `npm test` (development database only). Demo data: `npm run db:seed-unbranded-dev` (refuses any non-local database).
+- Staff guide: `docs/unbranded-staff-guide.md`. Cutover from the old POS: `docs/unbranded-cutover.md`.
+
 ## Goods received notes (GRN)
 
 **Buying** in the owner's sidebar records every delivery against its supplier invoice. Run `npm run db:migrate` once to add its tables.
