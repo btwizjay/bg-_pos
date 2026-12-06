@@ -5,6 +5,7 @@ import { getSettings } from '@/lib/settings';
 import { rs } from '@/lib/format';
 import { posSettings, openShiftFor, activeTerminals } from '@/lib/pos';
 import { startShift } from './actions';
+import { listCategories } from '@/lib/unbranded';
 import PosTerminal from './PosTerminal';
 
 export const dynamic = 'force-dynamic';
@@ -41,9 +42,12 @@ export default async function PosPage({ searchParams }) {
 
   const ps = posSettings(s);
   const terminals = await activeTerminals();
+  const categories = (await listCategories()).map((c) => ({ id: c.id, name: c.name }));
   return (
     <PosTerminal
-      user={{ id: user.id, name: user.name, owner: user.role === 'OWNER' }}
+      user={{ id: user.id, name: user.name, owner: user.role === 'OWNER', manager: user.role === 'OWNER' || user.role === 'MANAGER' }}
+      quickSale={ps.quickSale}
+      categories={categories}
       shift={{ id: shift.id, openedAt: shift.opened_at.toISOString?.() || String(shift.opened_at) }}
       vatPct={ps.vatPct}
       staffMaxDiscountPct={ps.staffMaxDiscountPct}

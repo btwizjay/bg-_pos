@@ -7,7 +7,7 @@ import { rs, pts } from '@/lib/format';
 import { useCustomerScreen, customerScreenEnabled, openCustomerScreen } from '../register/displayChannel';
 import CustomerScreenControls from '../register/CustomerScreenControls';
 import { connectQz, kickDrawer } from './qz';
-import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete, tillOpenDrawer, tillLinkBarcode, tillSuggest } from './actions';
+import { tillSearch, tillPickMember, tillSendCode, tillVerifyCode, tillComplete, tillOpenDrawer, tillLinkBarcode, tillSuggest, tillApprove, tillLinkUnbranded } from './actions';
 
 // The till. One box takes everything the cashier scans or types: an item's barcode or SKU adds it, a member
 // ticket or mobile number puts the member on the bill. "3*" before a code adds three. The bill is kept in this
@@ -53,7 +53,7 @@ function DiscountEditor({ value, onSave, onCancel, title }) {
   );
 }
 
-export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, stockLimits, minRedeem, floatLabel, terminals = [] }) {
+export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, stockLimits, minRedeem, floatLabel, terminals = [], quickSale = false, categories = [] }) {
   const CART_KEY = `bgd-pos-cart-${user.id}`;
   const HOLDS_KEY = `bgd-pos-holds-${user.id}`;
   const PRINT_KEY = 'bgd-pos-autoprint';
@@ -78,6 +78,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
   const [showHolds, setShowHolds] = useState(false);
   const [autoPrint, setAutoPrint] = useState(true);
   const [drawerAsk, setDrawerAsk] = useState(false);
+  const [quickAsk, setQuickAsk] = useState(false);
   const [qzOk, setQzOk] = useState(false);
   const scanRef = useRef(null);
 
@@ -326,7 +327,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
     const drawer = cashIn && !qzOk && !autoPrint ? openDrawerWindow() : null;
     try {
       const r = await tillComplete({
-        lines: cart.lines.map((l) => (l.open ? { sku: l.sku, price: l.price, name: l.name, qty: l.qty, discount: l.discount } : { variantId: l.variantId, qty: l.qty, discount: l.discount, price: l.typedPrice ? l.price : undefined })),
+        lines: cart.lines.map((l) => (l.quick ? { quick: true, categoryId: l.categoryId, price: l.price, qty: l.qty, discount: l.discount, token: l.token, label: l.label } : l.open ? { sku: l.sku, price: l.price, name: l.name, qty: l.qty, discount: l.discount } : { variantId: l.variantId, qty: l.qty, discount: l.discount, price: l.typedPrice ? l.price : undefined })),
         billDiscount: cart.billDiscount,
         memberId: cart.member?.id || null,
         pointsCodeId: cart.points?.verified ? cart.points.codeId : null,
@@ -398,6 +399,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
           <Link href="/register">Register a member</Link>
           <Link href="/admin">Console</Link>
         </nav>
+        {quickSale && categories.length > 0 && <button type="button" className="pos-drawer-btn" onClick={() => setQuickAsk(true)} disabled={stage !== 'cart'}>Quick sale</button>}
         <button type="button" className="pos-drawer-btn" onClick={() => setDrawerAsk(true)} disabled={stage === 'pay'} title={qzOk ? 'Opens through QZ Tray, no paper' : 'QZ Tray not found: prints a short strip'}>Open drawer<i className={`pos-qz-dot${qzOk ? ' on' : ''}`} aria-hidden="true" /></button>
         <CustomerScreenControls variant="reg" />
         <span className="pos-who">{user.name}<small>Float {floatLabel}</small></span>
@@ -475,6 +477,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
             {results.openSku && (
               <LinkBarcode
                 key={`link-${results.openSku}`}
+                manager={user.manager}
                 code={results.text || results.openSku}
                 onLinked={(v) => {
                   addVariant(v, results.qty);
@@ -515,7 +518,7 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
                           <div className="pos-qty">
                             <button type="button" onClick={() => updateLine(l.key, { qty: Math.max(1, l.qty - 1) })} aria-label="One less">−</button>
                             <input value={l.qty} onChange={(e) => updateLine(l.key, { qty: Math.max(1, Math.min(num(e.target.value) || 1, 999, l.open ? 999 : Number(l.stock) - onBill(l.variantId) + l.qty)) })} inputMode="numeric" aria-label="Quantity" />
-                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.min(999, l.qty + 1) })} aria-label="One more" disabled={!l.open && onBill(l.variantId) >= Number(l.stock)}>+</button>
+                            <button type="button" onClick={() => updateLine(l.key, { qty: Math.min(999, l.qty + 1) })} aria-label="One more" disabled={l.quick || (!l.open && onBill(l.variantId) >= Number(l.stock))}>+</button>
                           </div>
                           <DiscountEditor key={`d-${l.key}`} title="Line discount" value={l.discount} onSave={(d) => { updateLine(l.key, { discount: d }); setEditing(null); focusScan(); }} onCancel={() => { setEditing(null); focusScan(); }} />
                           <button type="button" className="btn danger small" onClick={() => removeLine(l.key)}>Remove item</button>
@@ -628,6 +631,20 @@ export default function PosTerminal({ user, shift, vatPct, staffMaxDiscountPct, 
         />
       )}
 
+      {quickAsk && (
+        <QuickSaleDialog
+          categories={categories}
+          manager={user.manager}
+          onClose={() => { setQuickAsk(false); focusScan(); }}
+          onAdd={(q2) => {
+            wakeScreen();
+            setCart((c) => ({ ...c, lines: [...c.lines, { key: newKey(), quick: true, open: true, categoryId: q2.categoryId, price: q2.price, qty: q2.qty, label: q2.label, name: q2.label, sku: 'QUICK SALE', token: q2.token, discount: null }] }));
+            setQuickAsk(false);
+            flash(`${q2.label} added, approved by ${q2.approver}.`, 'ok');
+            focusScan();
+          }}
+        />
+      )}
       {drawerAsk && <DrawerDialog qzOk={qzOk} onClose={() => { setDrawerAsk(false); focusScan(); }} />}
 
       {stage === 'done' && done && (
@@ -888,11 +905,12 @@ function DrawerDialog({ qzOk, onClose }) {
 
 // A tag the catalogue does not know (D Samson tags came without barcodes): find the item once and the scanned
 // barcode is saved on it, so the same tag scans straight onto the bill from then on.
-function LinkBarcode({ code, onLinked }) {
+function LinkBarcode({ code, onLinked, manager }) {
   const [query, setQuery] = useState('');
   const [items, setItems] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [approveFor, setApproveFor] = useState(null); // an unbranded item waiting for a manager's approval
   async function find(e) {
     e.preventDefault();
     if (!query.trim() || busy) return;
@@ -904,9 +922,18 @@ function LinkBarcode({ code, onLinked }) {
     setItems(list);
     if (!list.length) setErr(`Nothing in the catalogue for "${query.trim()}". Try the code on the tag (for example BS0013) or the name.`);
   }
-  async function link(v) {
+  async function link(v, token) {
     setBusy(true);
     setErr('');
+    // An unbranded item: the sticker is kept as an extra barcode, which a manager has to approve.
+    if (v.kind === 'UNBRANDED') {
+      const r = await tillLinkUnbranded(v.id, code, token).catch(() => ({ error: 'The console could not be reached. Try again.' }));
+      setBusy(false);
+      if (r.needApproval) { setApproveFor(v); return; }
+      if (r.error) { setErr(r.error); return; }
+      onLinked(r.variant);
+      return;
+    }
     const r = await tillLinkBarcode(v.id, code).catch(() => ({ error: 'The console could not be reached. Try again.' }));
     setBusy(false);
     if (r.error) { setErr(r.error); return; }
@@ -931,6 +958,15 @@ function LinkBarcode({ code, onLinked }) {
           ))}
         </ul>
       )}
+      {approveFor && (
+        <ManagerApproval
+          what={`Link ${code} to ${approveFor.label}`}
+          request={{ purpose: 'link_alt', code }}
+          onCancel={() => setApproveFor(null)}
+          onApproved={(a) => { const v = approveFor; setApproveFor(null); link(v, a.token); }}
+        />
+      )}
+      {manager && <p className="small" style={{ margin: 0 }}>Not in the console yet? <a href={`/admin/unbranded/intake?alt=${encodeURIComponent(code)}`} target="_blank" rel="noopener">Create a new unbranded item</a> with this sticker.</p>}
       {err && <p className="reg-error" role="alert">{err}</p>}
     </div>
   );
@@ -948,5 +984,84 @@ function ItemCard({ v, onPick }) {
         <em>{out ? 'No stock' : `${v.stock} in stock`}</em>
       </span>
     </button>
+  );
+}
+
+// A manager or owner signs in here for one approval; the cashier stays signed in. A manager already at the till
+// approves with one tap.
+function ManagerApproval({ what, request, onApproved, onCancel, manager }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  async function go(e) {
+    e?.preventDefault();
+    setBusy(true);
+    setErr('');
+    const r = await tillApprove(manager ? request : { ...request, email, password }).catch(() => ({ error: 'The console could not be reached. Try again.' }));
+    setBusy(false);
+    setPassword('');
+    if (r.error) { setErr(r.error); return; }
+    onApproved(r);
+  }
+  return (
+    <form className="pos-approve" onSubmit={go}>
+      <p className="pos-results-head">Manager approval: {what}</p>
+      {!manager && (
+        <div className="pos-row">
+          <label className="reg-field"><span>Manager email</span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" autoFocus required /></label>
+          <label className="reg-field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required /></label>
+        </div>
+      )}
+      <div className="pos-row">
+        <button type="submit" className="btn" disabled={busy}>{busy ? 'Checking' : manager ? 'Approve' : 'Approve'}</button>
+        <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>
+      </div>
+      {err && <p className="reg-error" role="alert">{err}</p>}
+    </form>
+  );
+}
+
+// Quick sale: an untagged unbranded item sold by category and price, with a manager's approval. It is flagged on
+// the bill and in reports, and no stock moves (an untagged item has no stock record).
+function QuickSaleDialog({ categories, manager, onAdd, onClose }) {
+  const [categoryId, setCategoryId] = useState('');
+  const [price, setPrice] = useState('');
+  const [qty, setQty] = useState('1');
+  const [step, setStep] = useState('details');
+  const n = Math.round(Number(String(price).replace(/[^\d]/g, '')) || 0);
+  const ready = categoryId && n > 0 && n <= 999999;
+  return (
+    <div className="pos-overlay" role="dialog" aria-label="Quick sale">
+      <div className="pos-paybox pos-drawer-box">
+        <div className="pos-pay-head">
+          <div><p className="eyebrow">Quick sale</p><p className="pos-pay-total">Untagged unbranded item</p><small>Needs a manager. Flagged in reports.</small></div>
+          <button type="button" className="reg-back" onClick={onClose}>Cancel</button>
+        </div>
+        {step === 'details' ? (
+          <form onSubmit={(e) => { e.preventDefault(); if (ready) setStep('approve'); }} className="pos-approve">
+            <label className="reg-field"><span>Category</span>
+              <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} autoFocus required>
+                <option value="">Choose…</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+            <div className="pos-row">
+              <label className="reg-field"><span>Price (Rs)</span><input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="numeric" placeholder="1,500" required /></label>
+              <label className="reg-field"><span>Quantity</span><input value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, '').slice(0, 2))} inputMode="numeric" required /></label>
+            </div>
+            <div className="pos-row"><button type="submit" className="reg-next" disabled={!ready}>Next: approval</button></div>
+          </form>
+        ) : (
+          <ManagerApproval
+            manager={manager}
+            what={`${categories.find((c) => String(c.id) === String(categoryId))?.name} at Rs ${n.toLocaleString('en-LK')} x ${Math.max(1, Number(qty) || 1)}`}
+            request={{ purpose: 'quick_sale', categoryId: Number(categoryId), price: n, qty: Math.max(1, Number(qty) || 1) }}
+            onCancel={() => setStep('details')}
+            onApproved={(a) => onAdd({ categoryId: Number(categoryId), price: a.price, qty: a.qty, label: a.label, token: a.token, approver: a.approver })}
+          />
+        )}
+      </div>
+    </div>
   );
 }

@@ -974,3 +974,7 @@ table.t.grn-lines tfoot td { border-top: 2px solid var(--black); background: var
 .ub-grid small { display: block; font-size: 11px; }
 .ub-grid th { white-space: nowrap; }
 .ub-photo { display: block; max-width: 180px; margin-top: 8px; border-radius: var(--radius); border: 1px solid var(--limestone); }
+
+/* Manager approval at the till */
+.pos-approve { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--limestone); padding-top: 10px; margin-top: 4px; }
+.pos-approve .reg-field { margin-bottom: 0; }

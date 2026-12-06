@@ -4,13 +4,15 @@ import { redirect } from 'next/navigation';
 import { after } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { q, logActivity } from '@/lib/db';
-import { requireUser } from '@/lib/auth';
+import { requireUser, isManager } from '@/lib/auth';
 import { getSettings } from '@/lib/settings';
 import { memberNo, displayPhone, normalizePhone, parseMemberNo, rs, pts } from '@/lib/format';
 import { memberFilters } from '@/lib/members';
 import { requestPointsCode, verifyPointsCode, sendPointsSms } from '@/lib/points';
 import { PAY_METHODS } from '@/lib/pos-calc';
 import { signForQz } from '@/lib/qz-sign';
+import { managerForLogin, signApproval, readApproval } from '@/lib/approval';
+import { linkAlternate, UnbrandedRefused } from '@/lib/unbranded';
 import {
   PosRefused, findForTill, cleanSku, completeSale, returnSale, openShift, openShiftFor, addCashMove, closeShift, logDrawerOpen, linkBarcode, searchVariants,
 } from '@/lib/pos';
@@ -96,10 +98,64 @@ export async function tillComplete(cart) {
     return { error: 'The sale could not be saved. Nothing was charged in the console; try again.' };
   }
   const paid = [r.pointsUsed && `${pts(r.pointsUsed)} points`, r.cash && `${rs(r.cash)} cash`].filter(Boolean).join(', ');
-  await logActivity(user.id, 'sale.completed', `${r.receiptNo} ${rs(r.total)}${r.memberId ? ` ${memberNo(r.memberId)}` : ''}${paid ? ` (${paid})` : ''}`);
+  await logActivity(user.id, 'sale.completed', `${r.receiptNo} ${rs(r.total)}${r.memberId ? ` ${memberNo(r.memberId)}` : ''}${paid ? ` (${paid})` : ''}`, 'sale', r.saleId);
+  for (const l of (cart?.lines || []).filter((x) => x.quick)) {
+    const ok = await readApproval(l.token, 'quick_sale');
+    await logActivity(user.id, 'sale.quick_sale', `${r.receiptNo}: ${l.qty} x ${rs(l.price)} (${l.label || 'quick sale'}), approved by ${ok?.approverName || 'a manager'}`, 'sale', r.saleId);
+  }
   if (r.purchaseId) after(() => sendPointsSms(r.purchaseId, user.id));
   if (r.memberId) revalidatePath(`/admin/members/${r.memberId}`);
   return { ok: true, ...r, member: r.memberId ? await tillMember(r.memberId) : null };
+}
+
+/* ---------- Manager approval at the till ---------- */
+// A manager or owner signs in on the cashier's screen for one approval: a quick sale (category, price, qty) or
+// linking an old sticker to an unbranded item. Returns { token, approver } or { error }.
+export async function tillApprove(req) {
+  const user = await requireUser();
+  // A manager or owner already signed in at the till approves as themselves.
+  const m = !req?.email && isManager(user) ? { id: user.id, name: user.name } : await managerForLogin(req?.email, req?.password);
+  if (!m) {
+    await logActivity(user.id, 'approval.refused', `${String(req?.purpose || '')} for ${String(req?.email || '').slice(0, 80)}`);
+    return { error: 'That is not a manager login. Check the email and password.' };
+  }
+  let claims;
+  if (req.purpose === 'quick_sale') {
+    const s = await getSettings();
+    if (s.pos_quick_sale_enabled === '' || s.pos_quick_sale_enabled === 'false') return { error: 'Quick sales are switched off.' };
+    const price = Math.round(Number(req.price));
+    const qty = Math.max(1, Math.min(Math.floor(Number(req.qty) || 1), 99));
+    const { rows } = await q('SELECT name FROM unbranded_categories WHERE id = $1 AND active', [Number(req.categoryId)]);
+    if (!rows[0]) return { error: 'Choose a category.' };
+    if (!price || price > 999999) return { error: 'Enter the price.' };
+    claims = { purpose: 'quick_sale', categoryId: Number(req.categoryId), price, qty, label: `Quick sale · ${rows[0].name}` };
+  } else if (req.purpose === 'link_alt') {
+    claims = { purpose: 'link_alt', code: clean(req.code, 60).replace(/\s/g, '') };
+  } else return { error: 'Nothing to approve.' };
+  const token = await signApproval({ ...claims, approverId: m.id, approverName: m.name, cashierId: user.id });
+  await logActivity(m.id, 'approval.granted', `${claims.purpose === 'quick_sale' ? `${claims.label} ${rs(claims.price)} x ${claims.qty}` : `link old sticker ${claims.code}`} at the till of ${user.name}`);
+  return { ok: true, token, approver: m.name, label: claims.label, price: claims.price, qty: claims.qty };
+}
+
+// Learn-on-scan at the till: link an unknown sticker to an unbranded item. Managers directly; a cashier with a
+// manager's approval for that code.
+export async function tillLinkUnbranded(variantId, code, token) {
+  const user = await requireUser();
+  let approver = isManager(user) ? user.name : null;
+  if (!approver) {
+    const ok = await readApproval(token, 'link_alt');
+    if (!ok || ok.code !== String(code || '').trim().replace(/\s/g, '')) return { error: 'A manager has to approve linking this sticker.', needApproval: true };
+    approver = ok.approverName;
+  }
+  try {
+    const r = await linkAlternate({ variantId, code, userId: user.id });
+    await logActivity(user.id, 'unbranded.barcode_linked', `${String(code).trim()} -> ${r.sku} at the till (approved by ${approver})`, 'variant', r.variantId);
+    const found = await findForTill(String(code).trim());
+    return { ok: true, variant: found.exact };
+  } catch (e) {
+    if (e instanceof UnbrandedRefused) return { error: e.message };
+    throw e;
+  }
 }
 
 /* ---------- Suggestions while typing ---------- */
