@@ -4,6 +4,7 @@ import { priceBill, settle, receiptNo, variantLabel, cardLabel, CARD_TYPES, vari
 import { recordPurchase, refreshSpend, PurchaseRefused } from './members';
 import { recomputeMember } from './tiers';
 import { refreshPoints, spendVerifiedCode, PointsRefused } from './points';
+import { readApproval } from './approval';
 
 // Point of sale rules (see README, "Point of sale"):
 // - The server prices every bill again from the database. The till's own figures are only for display.
@@ -35,6 +36,7 @@ export function posSettings(s) {
     footer: s.pos_receipt_footer || '',
     staffMaxDiscountPct: Math.min(Math.max(Number(s.pos_staff_max_discount_pct ?? 10) || 0, 0), 100),
     allowNegativeStock: s.pos_allow_negative_stock !== '',
+    quickSale: s.pos_quick_sale_enabled !== '' && s.pos_quick_sale_enabled !== 'false',
   };
 }
 
@@ -151,7 +153,7 @@ export async function closeShift({ shiftId, userId, counted, note }) {
 export const variantPrice = (v) => (v.price === null || v.price === undefined ? Number(v.product_price) : Number(v.price));
 
 const VARIANT_SELECT = `SELECT v.id, v.product_id, v.size, v.colour, v.sku, v.barcode, v.price, v.stock, v.active,
-  p.name, p.brand, p.category, p.price AS product_price, p.active AS product_active
+  p.name, p.brand, p.category, p.price AS product_price, p.active AS product_active, p.kind
   FROM product_variants v JOIN products p ON p.id = v.product_id`;
 
 const tillVariant = (v) => ({
@@ -166,6 +168,7 @@ const tillVariant = (v) => ({
   label: variantLabel(v),
   price: variantPrice(v),
   stock: v.stock,
+  kind: v.kind || 'BRANDED',
 });
 
 // What the cashier typed or scanned: an exact barcode or SKU comes back as `exact`, so a scan adds the item at
@@ -178,6 +181,9 @@ export async function findForTill(text) {
     [t]
   );
   if (exact[0]) return { exact: tillVariant(exact[0]), matches: [] };
+  // An unbranded item's barcodes, including old-system stickers linked to it.
+  const { rows: linked } = await q(`${VARIANT_SELECT} JOIN variant_barcodes b ON b.variant_id = v.id WHERE b.code = $1 AND v.active AND p.active LIMIT 1`, [t]);
+  if (linked[0]) return { exact: tillVariant(linked[0]), matches: [] };
   // The same code written without its dash or spaces (a tag printing BS001302 for BS0013-02).
   const bare = t.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (bare.length >= 6) {
@@ -332,6 +338,11 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
     const qty = Math.min(Math.floor(Number(l.qty) || 0), MAX_QTY);
     const discount = l.discount && { type: l.discount.type === 'pct' ? 'pct' : 'rs', value: Number(l.discount.value) || 0 };
     if (qty <= 0) continue;
+    // A quick sale: an untagged unbranded item sold by category and price, with a manager's approval.
+    if (l.quick) {
+      lines.push({ quick: true, open: true, categoryId: Number(l.categoryId), unitPrice: Math.round(Number(l.price)), qty, discount, token: String(l.token || '') });
+      continue;
+    }
     if (l.variantId) {
       const variantId = Number(l.variantId);
       // The cashier's price is used only for a catalogue item with no selling price yet (checked below).
@@ -359,6 +370,21 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
     const { rows: shifts } = await db.query('SELECT id FROM shifts WHERE user_id = $1 AND closed_at IS NULL', [user.id]);
     if (!shifts[0]) throw new PosRefused('Open your shift on the till first.');
     const shiftId = shifts[0].id;
+
+    for (const l of lines) {
+      if (!l.quick) continue;
+      if (!ps.quickSale) throw new PosRefused('Quick sales are switched off. Ask the owner.');
+      const ok = await readApproval(l.token, 'quick_sale');
+      if (!ok || Number(ok.categoryId) !== l.categoryId || Number(ok.price) !== l.unitPrice || l.qty > Number(ok.qty)) {
+        throw new PosRefused('A quick sale needs a manager to approve it again. Remove it and add it once more.');
+      }
+      const { rows: cat } = await db.query('SELECT name, code FROM unbranded_categories WHERE id = $1', [l.categoryId]);
+      if (!cat[0]) throw new PosRefused('That category no longer exists.');
+      if (!l.unitPrice || l.unitPrice > MAX_TYPED_PRICE) throw new PosRefused('Check the quick sale price.');
+      l.name = `Quick sale · ${cat[0].name}`;
+      l.sku = `QS-${cat[0].code}`;
+      l.approvedBy = Number(ok.approverId) || null;
+    }
 
     // Lock the variants, so two tills selling the last one count stock correctly. Open SKUs have no stock.
     const ids = [...new Set(lines.filter((l) => !l.open).map((l) => l.variantId))];
@@ -425,15 +451,16 @@ export async function completeSale({ user, cart, settings, foundingTierId }) {
     for (const l of bill.lines) {
       if (l.open) {
         await db.query(
-          'INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total, open_sku, restocked) VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,TRUE,FALSE)',
-          [saleId, l.name, l.sku, l.qty, l.unitPrice, l.discount, l.total]
+          `INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total, open_sku, restocked, item_kind, quick_sale, approved_by)
+           VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,TRUE,FALSE,$8,$9,$10)`,
+          [saleId, l.name, l.sku, l.qty, l.unitPrice, l.discount, l.total, l.quick ? 'UNBRANDED' : 'BRANDED', Boolean(l.quick), l.approvedBy || null]
         );
         continue;
       }
       const v = byId.get(l.variantId);
       await db.query(
-        'INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-        [saleId, v.id, variantLabel(v), v.sku, l.qty, l.unitPrice, l.discount, l.total]
+        'INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total, item_kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [saleId, v.id, variantLabel(v), v.sku, l.qty, l.unitPrice, l.discount, l.total, v.kind === 'UNBRANDED' ? 'UNBRANDED' : 'BRANDED']
       );
       await moveStock(db, { variantId: v.id, qty: -l.qty, kind: 'SALE', saleId, note: no, userId: user.id });
     }
@@ -553,9 +580,9 @@ export async function returnSale({ user, saleId, items, method, reference = '', 
     const no = receiptNo({ id: returnId, kind: 'RETURN' });
     for (const l of lines) {
       await db.query(
-        `INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total, original_item_id, restocked, open_sku)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [returnId, l.item.variant_id, l.item.name, l.item.sku, l.qty, l.item.unit_price, l.gross - l.total, l.total, l.item.id, l.restock && Boolean(l.item.variant_id), l.item.open_sku]
+        `INSERT INTO sale_items (sale_id, variant_id, name, sku, qty, unit_price, discount, total, original_item_id, restocked, open_sku, item_kind, quick_sale)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [returnId, l.item.variant_id, l.item.name, l.item.sku, l.qty, l.item.unit_price, l.gross - l.total, l.total, l.item.id, l.restock && Boolean(l.item.variant_id), l.item.open_sku, l.item.item_kind || 'BRANDED', Boolean(l.item.quick_sale)]
       );
       if (l.restock && l.item.variant_id) await moveStock(db, { variantId: l.item.variant_id, qty: l.qty, kind: 'RETURN', saleId: returnId, note: no, userId: user.id });
     }

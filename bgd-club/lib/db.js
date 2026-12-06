@@ -34,9 +34,10 @@ export async function tx(fn) {
   }
 }
 
-export async function logActivity(userId, action, detail = '') {
+// entity, entityId: optionally what the action was about (for example 'product', 42), for the audit trail.
+export async function logActivity(userId, action, detail = '', entity = null, entityId = null) {
   try {
-    await q('INSERT INTO activity_log (user_id, action, detail) VALUES ($1,$2,$3)', [userId || null, action, detail]);
+    await q('INSERT INTO activity_log (user_id, action, detail, entity, entity_id) VALUES ($1,$2,$3,$4,$5)', [userId || null, action, detail, entity, entityId]);
   } catch {
     /* logging must never break the main action */
   }

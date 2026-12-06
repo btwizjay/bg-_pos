@@ -118,9 +118,50 @@ export function variantIdFromShopCode(code) {
   const id = Number(c.slice(1, 11));
   return id > 0 ? id : null;
 }
-// The code a price tag carries: the maker's barcode when it is all digits (a UPC or EAN prints compactly),
-// otherwise the shop barcode.
+// The code a price tag carries: the maker's barcode when it is all digits (a UPC or EAN prints compactly), an
+// in-store EAN-13 of an unbranded item, otherwise the shop barcode.
 export function tagCode(v) {
   const b = String(v?.barcode || '');
+  if (isInStoreEan13(b)) return b;
   return /^\d{8,14}$/.test(b) && b.length % 2 === 0 ? b : shopCode(v.id);
+}
+
+// ---------- EAN-13 for the unbranded collection ----------
+// The check digit of the first 12 digits: weights 1,3,1,3... from the left, then up to the next ten.
+export function ean13Check(twelve) {
+  const d = String(twelve);
+  if (!/^\d{12}$/.test(d)) throw new Error('EAN-13 needs 12 digits before the check digit.');
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(d[i]) * (i % 2 === 0 ? 1 : 3);
+  return String((10 - (sum % 10)) % 10);
+}
+export const isEan13 = (code) => /^\d{13}$/.test(String(code)) && ean13Check(String(code).slice(0, 12)) === String(code)[12];
+// In-store numbers (prefix 200 to 299) never belong to a maker, so they cannot clash with dealer barcodes.
+export const isInStoreEan13 = (code) => isEan13(code) && String(code)[0] === '2';
+// The shop's unbranded barcodes: 29, a 10-digit sequence number, and the check digit (2900000000427).
+export function unbrandedEan13(seq) {
+  const n = Math.floor(Number(seq));
+  if (!Number.isInteger(n) || n < 1 || n > 9999999999) throw new Error('Barcode sequence out of range.');
+  const body = `29${String(n).padStart(10, '0')}`;
+  return body + ean13Check(body);
+}
+
+const COLOUR_CODES = {
+  BLACK: 'BLK', WHITE: 'WHT', OFFWHITE: 'OWT', BLUE: 'BLU', NAVY: 'NVY', RED: 'RED', GREEN: 'GRN', GREY: 'GRY', GRAY: 'GRY',
+  PINK: 'PNK', BROWN: 'BRN', BEIGE: 'BEG', YELLOW: 'YLW', ORANGE: 'ORG', PURPLE: 'PUR', MAROON: 'MRN', CREAM: 'CRM',
+  KHAKI: 'KHK', OLIVE: 'OLV', GOLD: 'GLD', SILVER: 'SLV', MULTI: 'MLT', CHARCOAL: 'CHR', DENIM: 'DNM', SKYBLUE: 'SKY',
+};
+// Three letters for a colour: a known code (BLACK -> BLK), else its first letter and the next consonants.
+export function colourCode(colour) {
+  const c = String(colour || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (!c) return '';
+  if (COLOUR_CODES[c]) return COLOUR_CODES[c];
+  const rest = c.slice(1).replace(/[AEIOU]/g, '');
+  return (c[0] + rest + c.slice(1)).slice(0, 3);
+}
+
+// A readable SKU: UB-SHT-0042-M-BLK (category code, style number, size, colour code).
+export function unbrandedSku(categoryCode, styleNo, size, colour) {
+  const part = (v, n) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, n);
+  return ['UB', part(categoryCode, 3) || 'GEN', String(styleNo).padStart(4, '0'), part(size, 5), colourCode(colour)].filter(Boolean).join('-');
 }

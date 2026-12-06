@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "db:migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
-    "db:create-owner": "node --env-file-if-exists=.env scripts/create-owner.mjs"
+    "db:create-owner": "node --env-file-if-exists=.env scripts/create-owner.mjs",
+    "test": "node --env-file-if-exists=.env --import ./tests/register.mjs --test --test-concurrency=1 tests/*.test.mjs",
+    "db:seed-unbranded-dev": "node --env-file-if-exists=.env --import ./tests/register.mjs scripts/seed-unbranded-dev.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

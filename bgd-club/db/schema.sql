@@ -482,7 +482,6 @@ CREATE INDEX IF NOT EXISTS label_queue_open_idx ON label_queue (created_at) WHER
 -- Roles: OWNER (everything), MANAGER (items, intake, barcode links, approvals), STAFF (the till).
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
 ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('OWNER','MANAGER','STAFF'));
-ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_hash TEXT;   -- approval PIN for managers and owners
 
 -- Opening stock from an intake count.
 ALTER TABLE stock_moves DROP CONSTRAINT IF EXISTS stock_moves_kind_check;
