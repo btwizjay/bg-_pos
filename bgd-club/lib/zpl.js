@@ -23,11 +23,24 @@ const rupees = (n) => `Rs ${Math.round(Number(n) || 0).toLocaleString('en-US')}`
 function sticker(l, x0) {
   const inner = STICKER_W - PAD * 2;
   const code = String(l.code || '');
+  const under = l.sku && l.sku !== code ? `${code}  ${l.sku}` : code;
+  // Unbranded items: the store name on top, the name on one line, and an EAN-13 symbol the Zebra draws itself
+  // (2 dots per module, 95 modules = 23.75 mm).
+  if (l.store && /^\d{13}$/.test(code)) {
+    const barX = x0 + Math.round((STICKER_W - 95 * 2) / 2);
+    return [
+      `^FO${x0 + PAD},10^A0N,14,13^FB${inner},1,0,L^FH^FD${field(l.store)}^FS`,
+      `^FO${x0 + PAD},28^A0N,22,20^FB${inner},1,0,L^FH^FD${field(l.name)}^FS`,
+      `^FO${x0 + PAD},56^A0N,30,26^FH^FD${field(rupees(l.price))}^FS`,
+      l.variant ? `^FO${x0 + PAD + 150},60^A0N,24,18^FB${inner - 150},1,0,R^FH^FD${field(String(l.variant).slice(0, 13))}^FS` : '',
+      `^FO${barX},94^BY2^BEN,52,N,N^FD${code.slice(0, 12)}^FS`,
+      `^FO${x0 + PAD},152^A0N,20,17^FB${inner},1,0,C^FH^FD${field(under)}^FS`,
+    ].filter(Boolean).join('\n');
+  }
   const numeric = /^\d+$/.test(code) && code.length % 2 === 0;
   const modules = [...code128Widths(code)].reduce((a, w) => a + Number(w), 0);
   const module = modules * 2 <= inner + PAD ? 2 : 1;
   const barX = x0 + Math.max(0, Math.round((STICKER_W - modules * module) / 2));
-  const under = l.sku && l.sku !== code ? `${code}  ${l.sku}` : code;
   return [
     `^FO${x0 + PAD},16^A0N,22,20^FB${inner},2,2,L^FH^FD${field(l.name)}^FS`,
     `^FO${x0 + PAD},64^A0N,30,26^FH^FD${field(rupees(l.price))}^FS`,

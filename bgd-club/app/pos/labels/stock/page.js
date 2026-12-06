@@ -27,7 +27,7 @@ export default async function StockLabels({ searchParams }) {
      WHERE p.active AND v.active AND v.stock > 0 AND p.brand <> '' GROUP BY p.brand ORDER BY p.brand`
   );
   const { rows } = await q(
-    `SELECT v.id, v.size, v.colour, v.sku, v.barcode, v.stock, COALESCE(v.price, p.price) AS price, p.name
+    `SELECT v.id, v.size, v.colour, v.sku, v.barcode, v.stock, COALESCE(v.price, p.price) AS price, p.name, p.kind
      FROM product_variants v JOIN products p ON p.id = v.product_id WHERE ${where.join(' AND ')} ORDER BY p.brand, p.name, v.id`,
     params
   );
@@ -37,14 +37,14 @@ export default async function StockLabels({ searchParams }) {
   for (const v of rows) {
     const n = each ?? v.stock;
     for (let i = 0; i < n && labels.length < MAX; i++) {
-      labels.push({ key: `${v.id}-${i}`, name: v.name, variant: [v.size, v.colour].filter(Boolean).join(' · '), price: v.price, code: tagCode(v), sku: v.sku });
+      labels.push({ key: `${v.id}-${i}`, name: v.name, variant: [v.size, v.colour].filter(Boolean).join(' · '), price: v.price, code: tagCode(v), sku: v.sku, store: v.kind === 'UNBRANDED' ? 'Branded Gallery Dept.' : undefined });
     }
   }
   const base = `/pos/labels/stock${Object.values(f).some(Boolean) ? `?${new URLSearchParams(Object.entries(f).filter(([, v]) => v))}` : ''}`;
   const what = [f.brand, f.category, f.q && `"${f.q}"`].filter(Boolean).join(', ') || 'all stock';
   return (
     <main className="tk-page">
-      <LabelTools brands={brands} brand={f.brand} labels={labels.map(({ name, variant, price, code, sku }) => ({ name, variant, price: Number(price), code, sku }))} base={base} each={each} layout={layout} count={labels.length} perUnitLabel={`One per unit in stock (${what})`} />
+      <LabelTools brands={brands} brand={f.brand} labels={labels.map(({ name, variant, price, code, sku, store }) => ({ name, variant, price: Number(price), code, sku, store }))} base={base} each={each} layout={layout} count={labels.length} perUnitLabel={`One per unit in stock (${what})`} />
       {labels.length >= MAX && <p className="tk-small" style={{ padding: '0 16px' }}>Showing the first {MAX} labels. Choose a brand on the Products page to print the rest.</p>}
       <LabelSheet labels={labels} layout={layout} />
     </main>

@@ -7,6 +7,7 @@ import { receiptNo, tagCode } from '@/lib/pos-calc';
 import { grnNo } from '@/lib/grn';
 import { saveProduct, saveVariant, changeStock, deleteProduct } from '../actions';
 import Flash from '../../Flash';
+import UnbrandedPanel from './UnbrandedPanel';
 
 export const metadata = { title: 'Product | Branded Gallery Dept. Console' };
 
@@ -49,7 +50,9 @@ export default async function Product({ params, searchParams }) {
       <Flash ok={sp.ok} err={sp.err} />
       {p.note && <p className="product-note" role="note"><b>Note</b> {p.note}</p>}
 
-      {owner && (
+      {p.kind === 'UNBRANDED' && <UnbrandedPanel p={p} variants={variants} owner={owner} manager={manager} />}
+
+      {owner && p.kind !== 'UNBRANDED' && (
         <form action={saveProduct} className="card form">
           <input type="hidden" name="id" value={p.id} />
           <h2 style={{ margin: 0 }}>Details</h2>

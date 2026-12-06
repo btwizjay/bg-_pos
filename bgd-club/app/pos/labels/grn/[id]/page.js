@@ -36,7 +36,7 @@ export default async function GrnLabels({ params, searchParams }) {
   }
   return (
     <main className="tk-page">
-      <LabelTools labels={labels.map(({ name, variant, price, code, sku }) => ({ name, variant, price: Number(price), code, sku }))} base={`/pos/labels/grn/${id}`} each={each} layout={layout} count={labels.length} perUnitLabel={`One per unit received on ${grnNo(id)}`} />
+      <LabelTools labels={labels.map(({ name, variant, price, code, sku, store }) => ({ name, variant, price: Number(price), code, sku, store }))} base={`/pos/labels/grn/${id}`} each={each} layout={layout} count={labels.length} perUnitLabel={`One per unit received on ${grnNo(id)}`} />
       {g[0].status !== 'POSTED' && <p className="tk-small" style={{ padding: 16 }}>Labels are ready once the GRN is posted.</p>}
       <LabelSheet labels={labels} layout={layout} />
     </main>
