@@ -7,7 +7,7 @@ import { usePathname } from 'next/navigation';
 // activity) live under Settings as tabs (see SettingsTabs.js); My account is the name in the footer.
 const SETTINGS_PAGES = ['/admin/settings', '/admin/tiers', '/admin/users', '/admin/qr', '/admin/activity'];
 
-export default function Nav({ owner }) {
+export default function Nav({ owner, manager }) {
   const path = usePathname();
   const items = [
     ['/pos', 'Point of sale'],
@@ -20,8 +20,10 @@ export default function Nav({ owner }) {
     // Everyone sees stock and takes in deliveries; owners add products and set prices.
     ['/admin/products', 'Products'],
   ];
-  // Staff check the day's SKUs against the paper ledgers at closing; owners reach it under Sales.
-  if (!owner) items.push(['/admin/sales/skus', 'SKU report']);
+  // Managers: the unbranded collection (styles, stock intake, labels) and the day's SKU report for closing;
+  // owners reach the SKU report under Sales.
+  if (manager) items.push(['/admin/unbranded', 'Unbranded']);
+  if (manager && !owner) items.push(['/admin/sales/skus', 'SKU report']);
   const ownerItems = [
     ['/admin/sales', 'Sales'],
     // Goods received notes and suppliers.

@@ -100,7 +100,7 @@ export async function saveVariant(formData) {
 
 // Stock in from a delivery (everyone), or a count that sets the number on the shelf (owner).
 export async function changeStock(formData) {
-  const user = await requireUser();
+  const user = await requireUser('MANAGER');
   const productId = Number(formData.get('product_id'));
   const variantId = Number(formData.get('variant_id'));
   const path = `/admin/products/${productId}`;

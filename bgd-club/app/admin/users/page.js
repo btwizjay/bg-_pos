@@ -24,7 +24,7 @@ export default async function Team({ searchParams }) {
                 <form action={updateUser} className="actions">
                   <input type="hidden" name="id" value={u.id} />
                   <select name="role" defaultValue={u.role} className="filters" style={{ padding: 8, border: '1px solid var(--limestone)' }}>
-                    <option value="STAFF">Staff</option><option value="OWNER">Owner</option>
+                    <option value="STAFF">Cashier</option><option value="MANAGER">Manager</option><option value="OWNER">Owner</option>
                   </select>
                   <label className="check small"><input type="checkbox" name="active" defaultChecked={u.active} /> Active</label>
                   <button className="btn ghost small" type="submit">Save</button>
@@ -46,7 +46,7 @@ export default async function Team({ searchParams }) {
         <div className="form cols">
           <div className="field"><label>Name</label><input name="name" required /></div>
           <div className="field"><label>Email</label><input name="email" type="email" required /></div>
-          <div className="field"><label>Access</label><select name="role" defaultValue="STAFF"><option value="STAFF">Staff</option><option value="OWNER">Owner</option></select></div>
+          <div className="field"><label>Access</label><select name="role" defaultValue="STAFF"><option value="STAFF">Cashier</option><option value="MANAGER">Manager</option><option value="OWNER">Owner</option></select></div>
           <div className="field"><label>Temporary password</label><input name="password" type="text" required minLength={10} /><div className="hint">At least 10 characters. Ask them to change it in My account.</div></div>
         </div>
         <div className="actions" style={{ marginTop: 14 }}><button className="btn" type="submit">Add team member</button></div>

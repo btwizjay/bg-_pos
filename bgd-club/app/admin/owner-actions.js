@@ -130,7 +130,7 @@ export async function createUser(formData) {
   const user = await requireUser('OWNER');
   const name = clean(formData.get('name'), 80);
   const email = clean(formData.get('email'), 120).toLowerCase();
-  const role = formData.get('role') === 'OWNER' ? 'OWNER' : 'STAFF';
+  const role = ['OWNER', 'MANAGER'].includes(formData.get('role')) ? formData.get('role') : 'STAFF';
   const password = String(formData.get('password') || '');
   if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) back('/admin/users', 'err', 'Enter a name and a valid email.');
   if (password.length < 10) back('/admin/users', 'err', 'The temporary password must be at least 10 characters.');
@@ -152,7 +152,7 @@ async function ownersLeft(excludingId) {
 export async function updateUser(formData) {
   const user = await requireUser('OWNER');
   const id = Number(formData.get('id'));
-  const role = formData.get('role') === 'OWNER' ? 'OWNER' : 'STAFF';
+  const role = ['OWNER', 'MANAGER'].includes(formData.get('role')) ? formData.get('role') : 'STAFF';
   const active = formData.get('active') === 'on';
   if (id === user.id && (!active || role !== 'OWNER')) back('/admin/users', 'err', 'You cannot remove your own owner access.');
   if ((role !== 'OWNER' || !active) && (await ownersLeft(id)) === 0) back('/admin/users', 'err', 'There must always be at least one active owner.');

@@ -12,7 +12,7 @@ export const metadata = { title: 'SKU report | Branded Gallery Dept. Console' };
 // End of day: what left the shop by SKU, to tick off against the hard-copy stock ledgers. Grouped by SKU, or
 // every entry as it was scanned, with its receipt, time and price. Same SKU any number of times is expected.
 export default async function SkuReport({ searchParams }) {
-  const user = await requireUser();
+  const user = await requireUser('MANAGER');
   const sp = await searchParams;
   const r = skuReportFilters(sp, user);
   const [groups, items, { rows: users }] = await Promise.all([

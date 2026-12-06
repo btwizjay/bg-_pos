@@ -1,5 +1,5 @@
 import { logActivity } from '@/lib/db';
-import { getUser } from '@/lib/auth';
+import { getUser, isManager } from '@/lib/auth';
 import { dateTime, memberNo } from '@/lib/format';
 import { receiptNo } from '@/lib/pos-calc';
 import { skuReportFilters, skuGroups, skuItems } from '../report';
@@ -16,6 +16,7 @@ const esc = (v) => {
 export async function GET(req) {
   const user = await getUser();
   if (!user) return new Response('Sign in first', { status: 401 });
+  if (!isManager(user)) return new Response('Managers only', { status: 403 });
   const r = skuReportFilters(Object.fromEntries(new URL(req.url).searchParams), user);
   let lines;
   if (r.view === 'items') {

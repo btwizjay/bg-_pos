@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { q } from '@/lib/db';
-import { requireUser } from '@/lib/auth';
+import { requireUser, isManager } from '@/lib/auth';
 import { rs, dateTime } from '@/lib/format';
 import { receiptNo, tagCode } from '@/lib/pos-calc';
 import { grnNo } from '@/lib/grn';
@@ -30,6 +30,8 @@ export default async function Product({ params, searchParams }) {
   const p = rows[0];
   if (!p) notFound();
   const owner = user.role === 'OWNER';
+  // Managers take in deliveries; cashiers only see stock.
+  const manager = isManager(user);
   const S = sold[0];
 
   return (
@@ -78,39 +80,41 @@ export default async function Product({ params, searchParams }) {
                 <span className={`num var-stock${v.stock <= 0 ? ' refund' : ''}`}>{v.stock} in stock</span>
                 {!v.active && <span className="pill">Off sale</span>}
               </div>
+              {manager && (
               <details>
-                <summary>{owner ? 'Edit, delivery or count' : 'Delivery'}</summary>
-                <div className="var-forms">
-                  <form action={changeStock} className="actions">
-                    <input type="hidden" name="product_id" value={p.id} />
-                    <input type="hidden" name="variant_id" value={v.id} />
-                    {owner ? (
-                      <select name="mode" aria-label="Kind" defaultValue="receive">
-                        <option value="receive">Received</option>
-                        <option value="count">Counted on the shelf</option>
-                      </select>
-                    ) : <input type="hidden" name="mode" value="receive" />}
-                    <input name="qty" inputMode="numeric" placeholder={owner ? 'How many' : 'How many came in'} aria-label="Quantity" required style={{ width: 130 }} />
-                    <input name="note" placeholder="Note (supplier, invoice)" aria-label="Note" />
-                    <button className="btn small" type="submit">Save stock</button>
-                  </form>
-                  {owner && (
-                    <form action={saveVariant} className="form cols">
+                  <summary>{owner ? 'Edit, delivery or count' : 'Delivery'}</summary>
+                  <div className="var-forms">
+                    <form action={changeStock} className="actions">
                       <input type="hidden" name="product_id" value={p.id} />
-                      <input type="hidden" name="id" value={v.id} />
-                      <div className="field"><label>Size</label><input name="size" defaultValue={v.size} /></div>
-                      <div className="field"><label>Colour</label><input name="colour" defaultValue={v.colour} /></div>
-                      <div className="field"><label>SKU</label><input name="sku" defaultValue={v.sku} required /></div>
-                      <div className="field"><label>Barcode</label><input name="barcode" defaultValue={v.barcode || ''} placeholder="Scan it here" /></div>
-                      <div className="field"><label>Own price (Rs)</label><input name="price" inputMode="numeric" defaultValue={v.price ?? ''} placeholder={`${p.price}, the product price`} /></div>
-                      <div className="field" style={{ alignSelf: 'end' }}>
-                        <label className="check"><input type="checkbox" name="active" defaultChecked={v.active} /> On sale</label>
-                        <button className="btn small" type="submit" style={{ marginTop: 8 }}>Save variant</button>
-                      </div>
+                      <input type="hidden" name="variant_id" value={v.id} />
+                      {owner ? (
+                        <select name="mode" aria-label="Kind" defaultValue="receive">
+                          <option value="receive">Received</option>
+                          <option value="count">Counted on the shelf</option>
+                        </select>
+                      ) : <input type="hidden" name="mode" value="receive" />}
+                      <input name="qty" inputMode="numeric" placeholder={owner ? 'How many' : 'How many came in'} aria-label="Quantity" required style={{ width: 130 }} />
+                      <input name="note" placeholder="Note (supplier, invoice)" aria-label="Note" />
+                      <button className="btn small" type="submit">Save stock</button>
                     </form>
-                  )}
-                </div>
-              </details>
+                    {owner && (
+                      <form action={saveVariant} className="form cols">
+                        <input type="hidden" name="product_id" value={p.id} />
+                        <input type="hidden" name="id" value={v.id} />
+                        <div className="field"><label>Size</label><input name="size" defaultValue={v.size} /></div>
+                        <div className="field"><label>Colour</label><input name="colour" defaultValue={v.colour} /></div>
+                        <div className="field"><label>SKU</label><input name="sku" defaultValue={v.sku} required /></div>
+                        <div className="field"><label>Barcode</label><input name="barcode" defaultValue={v.barcode || ''} placeholder="Scan it here" /></div>
+                        <div className="field"><label>Own price (Rs)</label><input name="price" inputMode="numeric" defaultValue={v.price ?? ''} placeholder={`${p.price}, the product price`} /></div>
+                        <div className="field" style={{ alignSelf: 'end' }}>
+                          <label className="check"><input type="checkbox" name="active" defaultChecked={v.active} /> On sale</label>
+                          <button className="btn small" type="submit" style={{ marginTop: 8 }}>Save variant</button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </details>
+              )}
             </div>
           ))}
         </div>
