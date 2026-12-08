@@ -9,5 +9,5 @@ node_modules/
 .env.*
 !.env.example
 
-# duplicate of bgd-club/public/signage/video.mp4
+# previous signage video (replaced by branded.mp4 on 2026-12-08), kept locally
 /IMG_4661.MP4
